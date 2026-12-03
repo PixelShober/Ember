@@ -87,7 +87,8 @@ public sealed record LlamaStatus(IReadOnlyList<LlamaInstall> Installed, string? 
                                  bool External = false);
 
 /// <summary>Context size and KV cache for llama-server; the weights stay fully in VRAM in every profile.</summary>
-public sealed record LlamaProfile(string Id, int Context, string KvCache, bool Mtp);
+/// <param name="Ubatch">Physical batch size (-ub); null: llama.cpp's default of 512.</param>
+public sealed record LlamaProfile(string Id, int Context, string KvCache, bool Mtp, int? Ubatch = null);
 
 /// <summary>llama.cpp from github.com/ggml-org/llama.cpp: pick the right Windows build, install and update it.</summary>
 public static class LlamaCpp
@@ -114,9 +115,12 @@ public static class LlamaCpp
 
     public static LlamaProfile Profile(string? id) => Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.First(p => p.Id == "lang");
 
-    /// <summary>The context the server gets: the profile's, but never more than the model can take on 24 GB.</summary>
-    public static int ContextFor(LlamaProfile profile, ModelState? model) =>
-        model?.ContextMax is int max && max > 0 ? Math.Min(profile.Context, max) : profile.Context;
+    /// <summary>The profile for a model: its own one with that id (Inkling), else the built-in one.</summary>
+    public static LlamaProfile Profile(string? id, ModelState? model)
+    {
+        var general = Profile(id);
+        return model?.Profiles?.FirstOrDefault(p => p.Id == general.Id) ?? general;
+    }
 
     public static IReadOnlyList<LlamaInstall> Installed(UserSettings s)
     {
@@ -384,11 +388,12 @@ public static class LlamaCpp
             "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture),
             "--alias", model.Alias,
             "-ngl", "99", "-fa", "on",
-            "-c", ContextFor(profile, model).ToString(CultureInfo.InvariantCulture),
+            "-c", profile.Context.ToString(CultureInfo.InvariantCulture),
             "-ctk", profile.KvCache, "-ctv", profile.KvCache,
             "--jinja", "--parallel", "1",
         };
         // The vision projector: the model also reads images (screenshots, diagrams).
+        if (profile.Ubatch is int ubatch) args.AddRange(new[] { "-ub", ubatch.ToString(CultureInfo.InvariantCulture) });
         if (model.MmprojPresent && model.MmprojPath != null) args.AddRange(new[] { "--mmproj", model.MmprojPath });
         args.AddRange(model.Args);
         if (profile.Mtp && model.Mtp) args.AddRange(new[] { "--spec-type", "draft-mtp", "--spec-draft-n-max", "2" });
@@ -444,7 +449,7 @@ public static class LlamaCpp
         var current = Current(s);
         if (!File.Exists(model.Path)) throw new EmberException("modelMissing", ("path", model.Path));
         if (current.Variant == "cuda" && !HasCudaRuntime(current.Path)) throw new EmberException("llamaNoCudaRuntime", ("path", current.Path));
-        var profile = Profile(s.LlamaProfile);
+        var profile = Profile(s.LlamaProfile, model);
         var psi = new ProcessStartInfo(Path.Combine(current.Path, "llama-server.exe"))
         {
             UseShellExecute = false,
@@ -480,7 +485,7 @@ public static class LlamaCpp
         _serverModel = model.Name;
         _serverAlias = model.Alias;
         _serverProfile = profile.Id;
-        _serverContext = ContextFor(profile, model);
+        _serverContext = profile.Context;
         Log.Info(L.T("ai.server.started", ("model", model.Name), ("port", s.LlamaPort), ("profile", profile.Id), ("context", _serverContext)), "llama");
     }
 
@@ -563,10 +568,12 @@ public static class LlamaCpp
 /// <param name="Mine">Added on this PC (can be removed from the list); team models cannot.</param>
 /// <param name="MmprojPath">Where the vision projector is (or would be); null: the model reads text only.</param>
 /// <param name="MmprojPresent">The projector file is there, so llama-server starts with --mmproj and the model sees images.</param>
-/// <param name="ContextMax">Most context for this model (tokens), below the profile's; null: the profile decides.</param>
+/// <param name="Profiles">The model's own context profiles; null: the built-in ones.</param>
+/// <param name="Thinking">How Pi sets the reasoning effort; null: it sends none.</param>
 public sealed record ModelState(string Id, string Name, string Url, string? Note, bool Downloaded, long? Size, string Path,
                                 bool Local, bool Mine, string Alias, bool Mtp, IReadOnlyList<string> Args,
-                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null, int? ContextMax = null);
+                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null,
+                                IReadOnlyList<LlamaProfile>? Profiles = null, PiThinking? Thinking = null);
 
 public static class Models
 {
@@ -584,6 +591,8 @@ public static class Models
         Mtp = true,
         Args = new() { "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0", "--chat-template-kwargs", "{\"reasoning_effort\":\"medium\"}" },
         Mmproj = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf",
+        // Its template knows low, medium and xhigh ("high" is refused); off is enable_thinking false.
+        Thinking = new(new() { ["minimal"] = null, ["low"] = "low", ["medium"] = "medium", ["high"] = "xhigh" }, EnableThinking: true),
     };
 
     /// <summary>
@@ -591,8 +600,9 @@ public static class Models
     /// (~17.6 GB), the quant the Hugging Face launch post recommends for mainline llama.cpp (b12600 or newer;
     /// Unsloth's root files need their fork). Sampling as Thinking Machines and Unsloth give it: temperature
     /// 1.0 and nothing cut off. It always thinks and tends to loop in long reasoning while debugging, so
-    /// reasoning effort low for agents. llama.cpp builds a relative-position bias table that grows with
-    /// context times ubatch, so 64K and ubatch 256 keep it within 24 GB. No MTP head (its DSpark drafter is
+    /// reasoning effort low by default; Pi sets it per request and caps the thinking tokens. llama.cpp builds
+    /// a relative-position bias table that grows with context times ubatch, so its profiles trade context
+    /// for ubatch: 32K/512, 64K/256, 128K/128, all with q8_0 KV (~20 GB). No MTP head (its DSpark drafter is
     /// not in mainline), no vision projector yet: an mmproj*.gguf starting with the model's name next to it is taken.
     /// </summary>
     public static readonly ModelEntry Inkling = new()
@@ -603,8 +613,15 @@ public static class Models
         Note = "≈ 17,6 GB · 24 GB VRAM · llama.cpp ab b12600",
         Alias = "inkling-2-mini",
         Mtp = false,
-        ContextMax = 65536,
-        Args = new() { "--temp", "1.0", "--top-p", "1.0", "--top-k", "0", "--min-p", "0.0", "-ub", "256", "--chat-template-kwargs", "{\"reasoning_effort\":\"low\"}" },
+        Profiles = new()
+        {
+            new LlamaProfile("standard", 32768, "q8_0", false, 512),
+            new LlamaProfile("lang", 65536, "q8_0", false, 256),
+            new LlamaProfile("max", 131072, "q8_0", false, 128),
+        },
+        Args = new() { "--temp", "1.0", "--top-p", "1.0", "--top-k", "0", "--min-p", "0.0", "--chat-template-kwargs", "{\"reasoning_effort\":\"low\"}" },
+        // Its template knows none, low, medium, high, xhigh (and numbers); it always thinks a little.
+        Thinking = new(new() { ["off"] = "none", ["minimal"] = null, ["low"] = "low", ["medium"] = "medium", ["high"] = "high", ["xhigh"] = "xhigh" }, Budget: true),
     };
 
     public static string Dir(UserSettings s) => string.IsNullOrWhiteSpace(s.ModelsDir) ? Paths.DefaultModelsDir : s.ModelsDir;
@@ -639,7 +656,8 @@ public static class Models
             var (mmproj, mmprojUrl) = MmprojFor(m.Mmproj ?? known?.Mmproj, path);
             return new ModelState(m.Id, name, m.Url, m.Note ?? known?.Note, exists, exists ? new FileInfo(path).Length : null, path,
                                   local, x.Mine, alias, m.Mtp ?? known?.Mtp ?? false, m.Args ?? known?.Args ?? new List<string>(),
-                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl, m.ContextMax ?? known?.ContextMax);
+                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl,
+                                  m.Profiles ?? known?.Profiles, m.Thinking ?? known?.Thinking);
         })
         // One entry per file: a local pick of the downloaded Qwen file is the same model.
         .GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase)

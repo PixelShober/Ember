@@ -188,30 +188,60 @@ public class ModuleTests
     }
 
     [Fact]
-    public void Inkling_runs_with_its_own_sampling_and_at_most_64K()
+    public void Inkling_runs_with_its_own_sampling_and_profiles()
     {
         var models = Models.List(new UserSettings { ModelsDir = @"C:\models" }, new TeamConfig());
         var inkling = models.Single(m => m.Id == "inkling-2-mini");
         Assert.EndsWith("Inkling-2-Mini-IQ4_NL.gguf", inkling.Path);
         Assert.False(inkling.Mtp);
 
-        var args = LlamaCpp.ServerArgs(inkling, LlamaCpp.Profile("lang"), 8080, "");
+        var args = LlamaCpp.ServerArgs(inkling, LlamaCpp.Profile("lang", inkling), 8080, "");
         string Next(string flag) => args[args.IndexOf(flag) + 1];
         Assert.Equal("inkling-2-mini", Next("--alias"));
-        Assert.Equal("65536", Next("-c"));          // capped below the profile's 160K
-        Assert.Equal("q4_0", Next("-ctk"));         // the profile's KV cache stays
+        Assert.Equal("65536", Next("-c"));
+        Assert.Equal("q8_0", Next("-ctk"));
+        Assert.Equal("256", Next("-ub"));
         Assert.Equal("1.0", Next("--top-p"));
         Assert.Equal("0", Next("--top-k"));
-        Assert.Equal("256", Next("-ub"));
         Assert.Equal("{\"reasoning_effort\":\"low\"}", Next("--chat-template-kwargs"));
         Assert.DoesNotContain("--spec-type", args);
-        Assert.Equal(65536, LlamaCpp.ContextFor(LlamaCpp.Profile("max"), inkling));
 
-        // Qwen keeps the profile's context.
+        Assert.Equal((32768, 512), (LlamaCpp.Profile("standard", inkling).Context, LlamaCpp.Profile("standard", inkling).Ubatch));
+        Assert.Equal((131072, 128), (LlamaCpp.Profile("max", inkling).Context, LlamaCpp.Profile("max", inkling).Ubatch));
+        Assert.Equal(65536, LlamaCpp.Profile("gibt-es-nicht", inkling).Context);   // unknown id: "lang"
+
+        // Qwen keeps the built-in profiles and llama.cpp's batch size.
         var qwen = models.Single(m => m.Id == "qwen3.8-27b");
-        Assert.Equal(163840, LlamaCpp.ContextFor(LlamaCpp.Profile("lang"), qwen));
-        // A cap above the profile changes nothing.
-        Assert.Equal(98304, LlamaCpp.ContextFor(LlamaCpp.Profile("standard"), inkling with { ContextMax = 200000 }));
+        Assert.Equal(163840, LlamaCpp.Profile("lang", qwen).Context);
+        Assert.DoesNotContain("-ub", LlamaCpp.ServerArgs(qwen, LlamaCpp.Profile("lang", qwen), 8080, ""));
+    }
+
+    [Fact]
+    public void Pi_sets_the_reasoning_effort_per_request()
+    {
+        var models = Models.List(new UserSettings { ModelsDir = @"C:\models" }, new TeamConfig());
+        var inkling = models.Single(m => m.Id == "inkling-2-mini");
+        var qwen = models.Single(m => m.Id == "qwen3.8-27b");
+
+        var root = System.Text.Json.Nodes.JsonNode.Parse(PiAgent.Apply(null, inkling.Alias, 65536, 8080, thinking: inkling.Thinking))!.AsObject();
+        var model = root["providers"]!["llama-cpp"]!["models"]![0]!;
+        Assert.True((bool)model["reasoning"]!);
+        Assert.Equal("none", (string?)model["thinkingLevelMap"]!["off"]);
+        Assert.Null(model["thinkingLevelMap"]!["minimal"]);
+        Assert.Equal("chat-template", (string?)model["compat"]!["thinkingFormat"]);
+        Assert.Equal("thinking.effort", (string?)model["compat"]!["chatTemplateKwargs"]!["reasoning_effort"]!["$var"]);
+        Assert.Null(model["compat"]!["chatTemplateKwargs"]!["enable_thinking"]);
+        Assert.Equal("thinking_budget_tokens", (string?)model["compat"]!["thinkingTokenBudgetField"]);
+        Assert.True(PiAgent.IsConfigured(root, inkling.Alias, 65536, 8080, thinking: inkling.Thinking));
+        // Written by an older Ember without reasoning: not configured, so Ember writes it again.
+        Assert.False(PiAgent.IsConfigured(root, inkling.Alias, 65536, 8080));
+
+        root = System.Text.Json.Nodes.JsonNode.Parse(PiAgent.Apply(null, qwen.Alias, 98304, 8080, thinking: qwen.Thinking))!.AsObject();
+        model = root["providers"]!["llama-cpp"]!["models"]![0]!;
+        Assert.Equal("xhigh", (string?)model["thinkingLevelMap"]!["high"]);
+        Assert.Equal("thinking.enabled", (string?)model["compat"]!["chatTemplateKwargs"]!["enable_thinking"]!["$var"]);
+        Assert.Null(model["compat"]!["thinkingTokenBudgetField"]);
+        Assert.False(PiAgent.IsConfigured(root, inkling.Alias, 65536, 8080, thinking: inkling.Thinking));
     }
 
     [Fact]

@@ -20,9 +20,19 @@ public sealed class ModelEntry
     public List<string>? Args { get; set; }
     /// <summary>The vision projector (mmproj-….gguf), as download URL or path; then the model also reads images.</summary>
     public string? Mmproj { get; set; }
-    /// <summary>Most context the model gets on 24 GB, whatever the profile says (tokens); null: the profile decides.</summary>
-    public int? ContextMax { get; set; }
+    /// <summary>The model's own context profiles (same ids as the built-in ones); null: the built-in ones.</summary>
+    public List<LlamaProfile>? Profiles { get; set; }
+    /// <summary>How Pi sets the reasoning effort per request (/thinking, Shift+Tab); null: Pi sends none.</summary>
+    public PiThinking? Thinking { get; set; }
 }
+
+/// <summary>
+/// Reasoning in Pi: Pi sends its thinking level as chat_template_kwargs.reasoning_effort, the value from
+/// Levels (Pi's thinkingLevelMap: a level missing is sent as it is, null hides it).
+/// </summary>
+/// <param name="EnableThinking">Also send enable_thinking (false when Pi's level is "off").</param>
+/// <param name="Budget">Cap the thinking tokens per level (llama.cpp's thinking_budget_tokens), against reasoning loops.</param>
+public sealed record PiThinking(Dictionary<string, string?> Levels, bool EnableThinking = false, bool Budget = false);
 
 /// <summary>
 /// What the user changed locally, stored in C:\Ember\Config\settings.json.

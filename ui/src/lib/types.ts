@@ -571,8 +571,10 @@ export interface ModelState {
   mmprojPath: string | null;
   mmprojPresent: boolean;
   mmprojUrl: string | null;
-  /** Most context this model gets (tokens), below the profile's; null: the profile decides. */
-  contextMax?: number | null;
+  /** The model's own context profiles (Inkling); null: the built-in ones. */
+  profiles?: LlamaProfile[] | null;
+  /** Pi sets the reasoning effort per request (/thinking); null: it sends none. */
+  thinking?: { levels: Record<string, string | null>; enableThinking: boolean; budget: boolean } | null;
 }
 
 export interface PiPackageState {
@@ -590,6 +592,8 @@ export interface LlamaProfile {
   context: number;
   kvCache: string;
   mtp: boolean;
+  /** -ub; null: llama.cpp's default (512). */
+  ubatch?: number | null;
 }
 
 export interface PiState {

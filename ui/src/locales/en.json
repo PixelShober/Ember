@@ -840,12 +840,14 @@
       "openUi": "Open web UI",
       "profile": "Context",
       "profiles": {
-        "standard": "standard – 96K context, KV q8_0, MTP on",
-        "lang": "long – 160K context, KV q4_0, MTP on",
-        "max": "max – 256K context, KV q4_0, MTP off"
+        "standard": "standard",
+        "lang": "long",
+        "max": "max"
       },
-      "profileHint": "The weights stay fully in VRAM in every profile (-ngl 99). Start with “standard”, take “long” for more context.",
-      "contextCapped": "{model} gets at most {context} of context, even if the profile allows more. More does not fit into 24 GB with llama.cpp. It has no MTP.",
+      "profileOption": "{name} – {context} context, KV {kv}, MTP {mtp}",
+      "mtpOn": "on",
+      "mtpOff": "off",
+      "profileHint": "The weights stay fully in VRAM in every profile (-ngl 99). Each model has its own profiles, Inkling for example with less context. Start with “standard”, take “long” for more context.",
       "check": "Check",
       "offloaded": "{layers} layers on the GPU",
       "offloadedPartial": "Only {layers} layers on the GPU. The rest runs on the CPU, which costs a lot of speed. Pick a smaller profile or move other programs off the NVIDIA card.",

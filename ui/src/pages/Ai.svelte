@@ -46,12 +46,17 @@
 
   /** Models the server can start: downloaded, or a local file that exists. */
   const ready = $derived(status?.models.filter((m) => m.downloaded) ?? []);
-  /** The chosen model caps the profile's context (Inkling 2 Mini: 64K on 24 GB). */
-  const capped = $derived.by(() => {
-    const m = ready.find((r) => r.id === serverModel);
-    const p = status?.profiles.find((x) => x.id === profile);
-    return m?.contextMax && p && m.contextMax < p.context ? { model: m.name, context: `${Math.round(m.contextMax / 1024)}K` } : null;
-  });
+  /** The chosen model's own profiles (Inkling: less context, smaller batches), else the built-in ones. */
+  const chosen = $derived(ready.find((r) => r.id === serverModel));
+  const profiles = $derived(chosen?.profiles ?? status?.profiles ?? []);
+  function profileLabel(p: LlamaProfile): string {
+    return t('ai.server.profileOption', {
+      name: t(`ai.server.profiles.${p.id}`),
+      context: `${Math.round(p.context / 1024)}K`,
+      kv: p.kvCache,
+      mtp: t(p.mtp && chosen?.mtp !== false ? 'ai.server.mtpOn' : 'ai.server.mtpOff'),
+    });
+  }
 
   // Reload the lists when a download or installation finishes.
   $effect(() => {
@@ -278,13 +283,12 @@
         </label>
         <label class="field"><span>{t('ai.server.profile')}</span>
           <select bind:value={profile} onchange={choose} disabled={status.llama.serverRunning}>
-            {#each status.profiles as p (p.id)}<option value={p.id}>{t(`ai.server.profiles.${p.id}`)}</option>{/each}
+            {#each profiles as p (p.id)}<option value={p.id}>{profileLabel(p)}</option>{/each}
           </select>
         </label>
         <label class="field narrow"><span>{t('ai.server.port')}</span><input type="number" bind:value={settings.llamaPort} onchange={() => saveSettings()} disabled={status.llama.serverRunning} /></label>
       </div>
       <p class="small muted">{t('ai.server.profileHint')}</p>
-      {#if capped}<p class="small muted">{t('ai.server.contextCapped', capped)}</p>{/if}
       <label class="field args"><span>{t('ai.server.args')}</span><input bind:value={settings.llamaArgs} onchange={() => saveSettings()} class="mono" spellcheck="false" placeholder="--threads 8" /></label>
 
       {#if status.llama.serverRunning}

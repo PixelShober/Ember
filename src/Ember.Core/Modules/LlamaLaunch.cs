@@ -41,9 +41,9 @@ public static class LlamaLaunch
     /// <summary>Writes llama.json and the start script when something changed; adds the Start menu entry once.</summary>
     public static LaunchInfo Sync(UserSettings s, TeamConfig team)
     {
-        var profile = LlamaCpp.Profile(s.LlamaProfile);
         var build = LlamaCpp.TryCurrent(s);
         var model = Model(s, team);
+        var profile = LlamaCpp.Profile(s.LlamaProfile, model);
         string? reason = build == null ? "noBuild" : !build.Complete ? "noCudaRuntime" : model == null ? "noModel" : null;
 
         var config = new JsonObject
@@ -59,7 +59,7 @@ public static class LlamaLaunch
             ["model"] = model?.Name,
             ["alias"] = model?.Alias,
             ["profile"] = profile.Id,
-            ["context"] = LlamaCpp.ContextFor(profile, model),
+            ["context"] = profile.Context,
             ["log"] = LogFile,
         };
         var json = config.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
