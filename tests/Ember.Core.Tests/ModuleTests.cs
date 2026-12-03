@@ -188,6 +188,59 @@ public class ModuleTests
     }
 
     [Fact]
+    public void Inkling_runs_with_its_own_sampling_and_at_most_64K()
+    {
+        var models = Models.List(new UserSettings { ModelsDir = @"C:\models" }, new TeamConfig());
+        var inkling = models.Single(m => m.Id == "inkling-2-mini");
+        Assert.EndsWith("Inkling-2-Mini-IQ4_NL.gguf", inkling.Path);
+        Assert.False(inkling.Mtp);
+
+        var args = LlamaCpp.ServerArgs(inkling, LlamaCpp.Profile("lang"), 8080, "");
+        string Next(string flag) => args[args.IndexOf(flag) + 1];
+        Assert.Equal("inkling-2-mini", Next("--alias"));
+        Assert.Equal("65536", Next("-c"));          // capped below the profile's 160K
+        Assert.Equal("q4_0", Next("-ctk"));         // the profile's KV cache stays
+        Assert.Equal("1.0", Next("--top-p"));
+        Assert.Equal("0", Next("--top-k"));
+        Assert.Equal("256", Next("-ub"));
+        Assert.Equal("{\"reasoning_effort\":\"low\"}", Next("--chat-template-kwargs"));
+        Assert.DoesNotContain("--spec-type", args);
+        Assert.Equal(65536, LlamaCpp.ContextFor(LlamaCpp.Profile("max"), inkling));
+
+        // Qwen keeps the profile's context.
+        var qwen = models.Single(m => m.Id == "qwen3.8-27b");
+        Assert.Equal(163840, LlamaCpp.ContextFor(LlamaCpp.Profile("lang"), qwen));
+        // A cap above the profile changes nothing.
+        Assert.Equal(98304, LlamaCpp.ContextFor(LlamaCpp.Profile("standard"), inkling with { ContextMax = 200000 }));
+    }
+
+    [Fact]
+    public void Inkling_does_not_take_the_qwen_projector_next_to_it()
+    {
+        var dir = Directory.CreateTempSubdirectory("ember-inkling-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Inkling-2-Mini-IQ4_NL.gguf"), "GGUF");
+            File.WriteAllText(Path.Combine(dir, "Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf"), "GGUF");
+            var s = new UserSettings { ModelsDir = dir };
+            var inkling = Models.List(s, new TeamConfig()).Single(m => m.Id == "inkling-2-mini");
+            Assert.Null(inkling.MmprojPath);
+            Assert.DoesNotContain("--mmproj", LlamaCpp.ServerArgs(inkling, LlamaCpp.Profile("standard"), 8080, ""));
+
+            // Its own projector, named after the model, is taken.
+            var own = Path.Combine(dir, "Inkling-2-Mini-IQ4_NL.mmproj-Q8_0.gguf");
+            File.WriteAllText(own, "GGUF");
+            inkling = Models.List(s, new TeamConfig()).Single(m => m.Id == "inkling-2-mini");
+            Assert.Equal(own, inkling.MmprojPath);
+            Assert.True(inkling.MmprojPresent);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Server_log_tells_gpu_and_speed()
     {
         Assert.Equal("NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU",

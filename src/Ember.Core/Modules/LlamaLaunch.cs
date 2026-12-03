@@ -59,7 +59,7 @@ public static class LlamaLaunch
             ["model"] = model?.Name,
             ["alias"] = model?.Alias,
             ["profile"] = profile.Id,
-            ["context"] = profile.Context,
+            ["context"] = LlamaCpp.ContextFor(profile, model),
             ["log"] = LogFile,
         };
         var json = config.ToJsonString(new JsonSerializerOptions { WriteIndented = true });

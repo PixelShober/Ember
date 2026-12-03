@@ -46,6 +46,12 @@
 
   /** Models the server can start: downloaded, or a local file that exists. */
   const ready = $derived(status?.models.filter((m) => m.downloaded) ?? []);
+  /** The chosen model caps the profile's context (Inkling 2 Mini: 64K on 24 GB). */
+  const capped = $derived.by(() => {
+    const m = ready.find((r) => r.id === serverModel);
+    const p = status?.profiles.find((x) => x.id === profile);
+    return m?.contextMax && p && m.contextMax < p.context ? { model: m.name, context: `${Math.round(m.contextMax / 1024)}K` } : null;
+  });
 
   // Reload the lists when a download or installation finishes.
   $effect(() => {
@@ -278,6 +284,7 @@
         <label class="field narrow"><span>{t('ai.server.port')}</span><input type="number" bind:value={settings.llamaPort} onchange={() => saveSettings()} disabled={status.llama.serverRunning} /></label>
       </div>
       <p class="small muted">{t('ai.server.profileHint')}</p>
+      {#if capped}<p class="small muted">{t('ai.server.contextCapped', capped)}</p>{/if}
       <label class="field args"><span>{t('ai.server.args')}</span><input bind:value={settings.llamaArgs} onchange={() => saveSettings()} class="mono" spellcheck="false" placeholder="--threads 8" /></label>
 
       {#if status.llama.serverRunning}

@@ -571,6 +571,8 @@ export interface ModelState {
   mmprojPath: string | null;
   mmprojPresent: boolean;
   mmprojUrl: string | null;
+  /** Most context this model gets (tokens), below the profile's; null: the profile decides. */
+  contextMax?: number | null;
 }
 
 export interface PiPackageState {

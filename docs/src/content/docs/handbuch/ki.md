@@ -62,9 +62,12 @@ Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“),
 
 ## Modelle
 
-Eingebaut ist das Modell aus der Anleitung für 24 GB VRAM: **Qwen3.8-27B** als `Qwen3.8-27B-UD-Q4_K_XL.gguf` von Unsloth (etwa 17,6 GB). Es bringt Tool-Call-Parser für MCP mit und einen MTP-Kopf, der das Generieren beschleunigt.
+Eingebaut sind zwei Modelle für 24 GB VRAM. Beide liegen nebeneinander in `C:\Ember\Models`, gewechselt wird unter llama-server (siehe unten).
 
-Zum Modell gehört das Bild-Modell `mmproj-F16.gguf` (Vision-Projektor). Ember lädt es mit und legt es als `Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf` daneben. llama-server startet dann mit `--mmproj`, und das Modell liest auch Screenshots und Bilder. Fehlt es bei einem schon geladenen Modell, holt „Bild-Modell laden“ es nach. Bei einer Datei vom PC nimmt Ember eine `mmproj*.gguf` aus demselben Ordner.
+- **Qwen3.8-27B** aus der Anleitung, als `Qwen3.8-27B-UD-Q4_K_XL.gguf` von Unsloth (etwa 17,6 GB). Es bringt Tool-Call-Parser für MCP mit und einen MTP-Kopf, der das Generieren beschleunigt.
+- **Inkling 2 Mini** von Thinking Machines, als `Inkling-2-Mini-IQ4_NL.gguf` von [ggml-org](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) (etwa 17,6 GB). Ein Mixture-of-Experts-Modell mit 26,4 Mrd. Parametern, davon 3,4 Mrd. aktiv pro Token, das seine Schichten mehrfach durchläuft. Es braucht llama.cpp ab `b12600`, also vor dem ersten Start „Neueste Version installieren“. Die GGUFs im Hauptordner von Unsloth laufen nur mit deren llama.cpp-Fork, deshalb nimmt Ember die von ggml-org.
+
+Zu Qwen gehört das Bild-Modell `mmproj-F16.gguf` (Vision-Projektor). Ember lädt es mit und legt es als `Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf` daneben. llama-server startet dann mit `--mmproj`, und das Modell liest auch Screenshots und Bilder. Fehlt es bei einem schon geladenen Modell, holt „Bild-Modell laden“ es nach. Bei einer Datei vom PC nimmt Ember eine `mmproj*.gguf` aus demselben Ordner, die mit dem Namen des Modells oder mit `mmproj` anfängt. Den Projektor eines anderen Modells nimmt es nie. Für Inkling lädt Ember noch keinen Projektor. Legst du einen als `Inkling-2-Mini-IQ4_NL.mmproj-….gguf` daneben, liest Inkling auch Bilder.
 
 Ein Modell kommt auf zwei Wegen in die Liste:
 
@@ -83,7 +86,26 @@ Du wählst Modell, Kontext-Profil und Port, der Rest folgt der Anleitung. Vorein
 | lang | 160K (163.840 Token) | q4_0 | an |
 | max | 256K (262.144 Token) | q4_0 | aus |
 
-Jedes Profil startet mit `-ngl 99` (alle Schichten auf die GPU), `-fa on`, `--jinja` und `--parallel 1`, dazu den KV-Cache des Profils (`-ctk`, `-ctv`). Was das Modell selbst braucht, hängt Ember an. Bei Qwen3.8 sind das die Sampling-Werte (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0`), `reasoning_effort` medium und, wo das Profil es erlaubt, MTP (`--spec-type draft-mtp --spec-draft-n-max 2`). Unter „Weitere Argumente“ kommt dazu, was du sonst noch willst. Es steht am Ende und gewinnt deshalb.
+Jedes Profil startet mit `-ngl 99` (alle Schichten auf die GPU), `-fa on`, `--jinja` und `--parallel 1`, dazu den KV-Cache des Profils (`-ctk`, `-ctv`). Was das Modell selbst braucht, hängt Ember an:
+
+| | Qwen3.8-27B | Inkling 2 Mini |
+|---|---|---|
+| Sampling | `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0` | `--temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0` |
+| `reasoning_effort` | medium | low |
+| Kontext | wie das Profil | höchstens 64K (65.536 Token) |
+| MTP | wo das Profil es erlaubt (`--spec-type draft-mtp --spec-draft-n-max 2`) | nein |
+| Sonst | | `-ub 256` |
+
+Warum Inkling so läuft:
+
+- **Sampling**: Thinking Machines gibt nur `temperature` 1.0 vor, Unsloth ergänzt `top_p` 1.0, `top_k` 0 und `min_p` 0. Niedrigere Temperaturen machen die Antworten laut den Anleitungen schlechter.
+- **reasoning_effort low**: Inkling denkt immer, auch bei `none`. Laut Modellkarte verrennt es sich gerade beim Debuggen gern in langen Gedankenschleifen. Für Pi und Tool-Aufrufe ist low die bessere Wahl. Für schwere Aufgaben gibst du unter „Weitere Argumente“ `--chat-template-kwargs {"reasoning_effort":"high"}` an.
+- **64K und `-ub 256`**: llama.cpp baut für Inklings relative Positionen eine Tabelle, die mit Kontext mal Batchgröße wächst. Bei 128K und dem Standard-Batch von 512 wären das gut 12 GB zusätzlich. Mit 64K und `-ub 256` bleibt Inkling unter etwa 20 GB. Die Profile wirken weiter auf den KV-Cache.
+- Bei Problemen mit langen Prompts hilft meist ein neuerer llama.cpp-Build: Die Unterstützung für Inkling ist jung, Flash Attention für das Modell kam erst Ende November dazu.
+
+Unter „Weitere Argumente“ kommt dazu, was du sonst noch willst. Es steht am Ende und gewinnt deshalb, auch über die Werte des Modells.
+
+**Zwischen Modellen wechseln**: Server stoppen, oben das andere Modell wählen, „Server starten“. Ein Modell von 17,6 GB ist von der SSD in wenigen Sekunden geladen. Beide zugleich passen nicht in 24 GB. Die Wahl gilt auch für Pi und das Startskript (llama.json).
 
 Der Server lauscht nur auf `127.0.0.1`. Sobald das Modell geladen ist, zeigt Ember die Prüfung aus der Anleitung:
 
@@ -118,7 +140,7 @@ Ember zeigt einen so gestarteten Server mit „außerhalb von Ember gestartet“
 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) ist ein Coding-Agent, der den llama-server über die OpenAI-kompatible API anspricht.
 
 - **Pi installieren** führt `npm install -g @earendil-works/pi-coding-agent` aus und danach `pi install npm:pi-mcp-adapter`, beides über px und mit den Firmenzertifikaten. Dafür braucht es Node.js, das du unter Software installierst.
-- **Mit llama-server verbinden** trägt in `%USERPROFILE%\.pi\agent\models.json` den Provider `llama-cpp` ein: `http://127.0.0.1:<Port>/v1`, das Modell mit seinem Alias und `contextWindow` passend zum Profil. Andere Provider in der Datei bleiben, die alte Fassung liegt daneben als `models.json.bak`. Wechselst du das Profil, verbindest du noch einmal, damit Pi weiß, wann es den Verlauf zusammenfassen muss.
+- **Mit llama-server verbinden** trägt in `%USERPROFILE%\.pi\agent\models.json` den Provider `llama-cpp` ein: `http://127.0.0.1:<Port>/v1`, das Modell mit seinem Alias und `contextWindow` passend zum Profil. Andere Provider in der Datei bleiben, die alte Fassung liegt daneben als `models.json.bak`. Wechselst du danach Modell oder Profil, zieht Ember `models.json` selbst nach: Alias, `contextWindow` und Bilder passen dann zum neuen Modell. Pi startest du danach neu, mit dem neuen Alias (`--model inkling-2-mini` statt `--model qwen3.8-27b`).
 
 Hat das Modell ein Bild-Modell, trägt Ember bei `input` auch `image` ein, Pi kann dann Bilder schicken.
 
@@ -136,4 +158,4 @@ Unter **Erweiterungen** stehen Pakete für Pi, jeweils mit installierter und neu
 
 Zur Websuche: `pi-web-access` ist ein Werkzeug, das das Modell aufruft. Deshalb sucht es auch mit dem lokalen Modell, anders als Pakete, die die Suche des Cloud-Anbieters nutzen. Ohne Schlüssel sucht es über Exa und DuckDuckGo, mit Schlüssel auch über Brave, Tavily und andere. Node schickt seine Anfragen nicht über `HTTPS_PROXY`, deshalb trägt Ember beim Installieren und bei „Mit llama-server verbinden“ px als `proxy` in `%USERPROFILE%\.pi\agent\web-search.json` ein. Ein eigener Proxy, der nicht auf `localhost` zeigt, bleibt stehen.
 
-Gestartet wird im Projektordner mit `pi --provider llama-cpp --model qwen3.8-27b`. Die MCP-Server liest Pi aus der `.mcp.json` des Repos und aus `%USERPROFILE%\.pi\agent\mcp.json`. Schalte nur die ein, die du gerade brauchst, jede Tool-Beschreibung kostet Kontext.
+Gestartet wird im Projektordner mit `pi --provider llama-cpp --model qwen3.8-27b` (oder `inkling-2-mini`). Die MCP-Server liest Pi aus der `.mcp.json` des Repos und aus `%USERPROFILE%\.pi\agent\mcp.json`. Schalte nur die ein, die du gerade brauchst, jede Tool-Beschreibung kostet Kontext.

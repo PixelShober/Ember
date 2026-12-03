@@ -27,7 +27,7 @@ Ein neuer Dienstrechner kostet einen halben Tag, bis git, npm, NuGet und pip dur
 | Service-Center | Mail-Entwurf in Outlook mit Diagnosebericht als Anhang. Abschicken tust du selbst. |
 | Energie | Profile für das Schema „Ausbalanciert“, etwa volle CPU-Leistung am Netzteil für lokale Modelle. Ist, Ziel und Werkseinstellung stehen nebeneinander, zurück auf Standard ist ein Klick. |
 | System | Gruppenrichtlinien einsehen und auffrischen, PowerShell-Ausführungsrichtlinie, lange Pfade für git und Windows. |
-| KI | Diesen Rechner für Wake-on-LAN aus dem ausgeschalteten Zustand freischalten, llama.cpp mit CUDA (samt Laufzeit) installieren, Qwen3.8-27B laden oder eine GGUF-Datei vom PC nehmen, `llama-server` mit Kontext-Profilen starten und den Coding-Agenten Pi anbinden. |
+| KI | Diesen Rechner für Wake-on-LAN aus dem ausgeschalteten Zustand freischalten, llama.cpp mit CUDA (samt Laufzeit) installieren, Qwen3.8-27B oder Inkling 2 Mini laden (oder eine GGUF-Datei vom PC nehmen), `llama-server` mit Kontext-Profilen starten und den Coding-Agenten Pi anbinden. |
 | Berechtigungen | Die signierte Teamdatei bearbeiten: Rollen für Benutzer und AD-Gruppen, Sperrliste, Service-Center, Vorgesetzte, Updates, Playwright, Mailtexte. Signiert wird mit dem Schlüssel der Admins. |
 
 Jeder Tab ist ein Modul. Wer welches sieht, steht in den Rollen der Teamdatei, ohne Rolle sieht man nichts. <kbd>Strg</kbd> + <kbd>K</kbd> öffnet das Handbuch in Ember. Energie, KI und Berechtigungen blendet <kbd>Strg</kbd> + <kbd>E</kbd> aus und ein.

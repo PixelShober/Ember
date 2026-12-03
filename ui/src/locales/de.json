@@ -845,6 +845,7 @@
         "max": "max – 256K Kontext, KV q4_0, MTP aus"
       },
       "profileHint": "Die Gewichte liegen in allen Profilen ganz im VRAM (-ngl 99). Fang mit „standard“ an, für mehr Kontext „lang“.",
+      "contextCapped": "{model} bekommt höchstens {context} Kontext, auch wenn das Profil mehr vorsieht. Mehr passt mit llama.cpp nicht in 24 GB. MTP hat es nicht.",
       "check": "Prüfung",
       "offloaded": "{layers} Schichten auf der GPU",
       "offloadedPartial": "Nur {layers} Schichten auf der GPU. Der Rest rechnet auf der CPU, das kostet viel Tempo. Kleineres Profil wählen oder andere Programme von der NVIDIA nehmen.",

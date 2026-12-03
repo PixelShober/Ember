@@ -845,6 +845,7 @@
         "max": "max – 256K context, KV q4_0, MTP off"
       },
       "profileHint": "The weights stay fully in VRAM in every profile (-ngl 99). Start with “standard”, take “long” for more context.",
+      "contextCapped": "{model} gets at most {context} of context, even if the profile allows more. More does not fit into 24 GB with llama.cpp. It has no MTP.",
       "check": "Check",
       "offloaded": "{layers} layers on the GPU",
       "offloadedPartial": "Only {layers} layers on the GPU. The rest runs on the CPU, which costs a lot of speed. Pick a smaller profile or move other programs off the NVIDIA card.",

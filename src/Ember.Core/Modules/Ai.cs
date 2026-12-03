@@ -114,6 +114,10 @@ public static class LlamaCpp
 
     public static LlamaProfile Profile(string? id) => Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.First(p => p.Id == "lang");
 
+    /// <summary>The context the server gets: the profile's, but never more than the model can take on 24 GB.</summary>
+    public static int ContextFor(LlamaProfile profile, ModelState? model) =>
+        model?.ContextMax is int max && max > 0 ? Math.Min(profile.Context, max) : profile.Context;
+
     public static IReadOnlyList<LlamaInstall> Installed(UserSettings s)
     {
         var list = new List<LlamaInstall>();
@@ -380,7 +384,7 @@ public static class LlamaCpp
             "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture),
             "--alias", model.Alias,
             "-ngl", "99", "-fa", "on",
-            "-c", profile.Context.ToString(CultureInfo.InvariantCulture),
+            "-c", ContextFor(profile, model).ToString(CultureInfo.InvariantCulture),
             "-ctk", profile.KvCache, "-ctv", profile.KvCache,
             "--jinja", "--parallel", "1",
         };
@@ -476,8 +480,8 @@ public static class LlamaCpp
         _serverModel = model.Name;
         _serverAlias = model.Alias;
         _serverProfile = profile.Id;
-        _serverContext = profile.Context;
-        Log.Info(L.T("ai.server.started", ("model", model.Name), ("port", s.LlamaPort), ("profile", profile.Id), ("context", profile.Context)), "llama");
+        _serverContext = ContextFor(profile, model);
+        Log.Info(L.T("ai.server.started", ("model", model.Name), ("port", s.LlamaPort), ("profile", profile.Id), ("context", _serverContext)), "llama");
     }
 
     /// <summary>The CUDA runtime (cudart64_*.dll) next to llama-server.exe; without it the CUDA build silently runs on the CPU.</summary>
@@ -559,9 +563,10 @@ public static class LlamaCpp
 /// <param name="Mine">Added on this PC (can be removed from the list); team models cannot.</param>
 /// <param name="MmprojPath">Where the vision projector is (or would be); null: the model reads text only.</param>
 /// <param name="MmprojPresent">The projector file is there, so llama-server starts with --mmproj and the model sees images.</param>
+/// <param name="ContextMax">Most context for this model (tokens), below the profile's; null: the profile decides.</param>
 public sealed record ModelState(string Id, string Name, string Url, string? Note, bool Downloaded, long? Size, string Path,
                                 bool Local, bool Mine, string Alias, bool Mtp, IReadOnlyList<string> Args,
-                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null);
+                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null, int? ContextMax = null);
 
 public static class Models
 {
@@ -581,13 +586,35 @@ public static class Models
         Mmproj = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf",
     };
 
+    /// <summary>
+    /// Thinking Machines' Inkling 2 Mini (26.4B MoE, 3.4B active, looped layers) as ggml-org's IQ4_NL
+    /// (~17.6 GB), the quant the Hugging Face launch post recommends for mainline llama.cpp (b12600 or newer;
+    /// Unsloth's root files need their fork). Sampling as Thinking Machines and Unsloth give it: temperature
+    /// 1.0 and nothing cut off. It always thinks and tends to loop in long reasoning while debugging, so
+    /// reasoning effort low for agents. llama.cpp builds a relative-position bias table that grows with
+    /// context times ubatch, so 64K and ubatch 256 keep it within 24 GB. No MTP head (its DSpark drafter is
+    /// not in mainline), no vision projector yet: an mmproj*.gguf starting with the model's name next to it is taken.
+    /// </summary>
+    public static readonly ModelEntry Inkling = new()
+    {
+        Id = "inkling-2-mini",
+        Name = "Inkling 2 Mini (IQ4_NL)",
+        Url = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf",
+        Note = "≈ 17,6 GB · 24 GB VRAM · llama.cpp ab b12600",
+        Alias = "inkling-2-mini",
+        Mtp = false,
+        ContextMax = 65536,
+        Args = new() { "--temp", "1.0", "--top-p", "1.0", "--top-k", "0", "--min-p", "0.0", "-ub", "256", "--chat-template-kwargs", "{\"reasoning_effort\":\"low\"}" },
+    };
+
     public static string Dir(UserSettings s) => string.IsNullOrWhiteSpace(s.ModelsDir) ? Paths.DefaultModelsDir : s.ModelsDir;
 
-    /// <summary>Team models first, then the ones added on this PC, then the built-in one (the same id wins in that order).</summary>
+    /// <summary>Team models first, then the ones added on this PC, then the built-in ones (the same id wins in that order).</summary>
     public static List<(ModelEntry Entry, bool Mine)> All(UserSettings s, TeamConfig team) =>
         new List<ModelEntry>().Select(m => (m, false))
             .Concat(s.Models.Select(m => (m, true)))
             .Append((Qwen, false))
+            .Append((Inkling, false))
             .Where(x => !string.IsNullOrWhiteSpace(x.Item1.Url) || !string.IsNullOrWhiteSpace(x.Item1.Path))
             .Select(x =>
             {
@@ -612,19 +639,20 @@ public static class Models
             var (mmproj, mmprojUrl) = MmprojFor(m.Mmproj ?? known?.Mmproj, path);
             return new ModelState(m.Id, name, m.Url, m.Note ?? known?.Note, exists, exists ? new FileInfo(path).Length : null, path,
                                   local, x.Mine, alias, m.Mtp ?? known?.Mtp ?? false, m.Args ?? known?.Args ?? new List<string>(),
-                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl);
+                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl, m.ContextMax ?? known?.ContextMax);
         })
         // One entry per file: a local pick of the downloaded Qwen file is the same model.
         .GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(m => m.Local ? 1 : 0).First())
         .ToList();
 
-    static IEnumerable<ModelEntry> Known => new[] { Qwen };
+    static IEnumerable<ModelEntry> Known => new[] { Qwen, Inkling };
 
     /// <summary>
     /// The vision projector for a model: a path stays as it is; a URL lands next to the model as
     /// "&lt;model&gt;.mmproj-F16.gguf" (every repo calls it "mmproj-F16.gguf", so the model name keeps them apart).
-    /// Without either, an mmproj*.gguf in the model's own folder is taken.
+    /// Without either, an mmproj*.gguf in the model's own folder is taken: one named after the model, or a
+    /// plain "mmproj….gguf". One named after another model (Qwen's next to Inkling) never is.
     /// </summary>
     internal static (string? Path, string? Url) MmprojFor(string? mmproj, string modelPath)
     {
@@ -639,7 +667,12 @@ public static class Models
         try
         {
             var found = Directory.Exists(dir)
-                ? Directory.GetFiles(dir, "*mmproj*.gguf").OrderByDescending(f => System.IO.Path.GetFileName(f).StartsWith(stem, StringComparison.OrdinalIgnoreCase)).FirstOrDefault()
+                ? Directory.GetFiles(dir, "*mmproj*.gguf")
+                           .Select(f => (File: f, Name: System.IO.Path.GetFileName(f)))
+                           .Where(f => f.Name.StartsWith(stem, StringComparison.OrdinalIgnoreCase) || f.Name.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase))
+                           .OrderByDescending(f => f.Name.StartsWith(stem, StringComparison.OrdinalIgnoreCase))
+                           .Select(f => f.File)
+                           .FirstOrDefault()
                 : null;
             return (found, null);
         }
@@ -698,7 +731,7 @@ public static class Models
             }, () => string.IsNullOrWhiteSpace(model.Sha256) || haveModel ? L.T("ai.models.noSha") : null),
             new(L.T("ai.models.steps.mmproj"), async (step, ct) =>
             {
-                var (path, url) = MmprojFor(model.Mmproj ?? (Net.FileName(Qwen.Url).Equals(Net.FileName(model.Url), StringComparison.OrdinalIgnoreCase) ? Qwen.Mmproj : null), target);
+                var (path, url) = MmprojFor(model.Mmproj ?? Known.FirstOrDefault(k => Net.FileName(k.Url).Equals(Net.FileName(model.Url), StringComparison.OrdinalIgnoreCase))?.Mmproj, target);
                 if (url == null || path == null) { step.Report(L.T("ai.models.noMmproj")); return; }
                 if (File.Exists(path)) { step.Report(L.T("ai.models.alreadyThere", ("path", path))); return; }
                 var (http, route) = await Net.SmartClientAsync(eff, TimeSpan.FromHours(1));

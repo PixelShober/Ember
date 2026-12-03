@@ -302,6 +302,24 @@ public static class PiAgent
         return ConfigFile;
     }
 
+    /// <summary>
+    /// After a model or profile switch: once Pi is connected (provider in models.json), it follows the model
+    /// and its context, so switching between models is one click in Ember. Not connected: nothing changes.
+    /// </summary>
+    public static void Follow(string alias, int context, int port, bool vision = false)
+    {
+        var config = ReadConfig();
+        if (config?["providers"]?[Provider] == null || IsConfigured(config, alias, context, port, vision)) return;
+        try
+        {
+            Configure(alias, context, port, vision);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EmberException)
+        {
+            Log.Warn(ex.Message, "pi");
+        }
+    }
+
     /// <summary>npm install -g of Pi, then its MCP extension; npm goes through px with the company certificates.</summary>
     public static List<SetupStep> InstallSteps(EffectiveSettings eff, TeamConfig team)
     {

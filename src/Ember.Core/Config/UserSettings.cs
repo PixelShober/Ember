@@ -20,6 +20,8 @@ public sealed class ModelEntry
     public List<string>? Args { get; set; }
     /// <summary>The vision projector (mmproj-….gguf), as download URL or path; then the model also reads images.</summary>
     public string? Mmproj { get; set; }
+    /// <summary>Most context the model gets on 24 GB, whatever the profile says (tokens); null: the profile decides.</summary>
+    public int? ContextMax { get; set; }
 }
 
 /// <summary>
