@@ -133,14 +133,14 @@ jobs:
           HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr"
-          [ "$(git rev-parse origin/pr)" = "$HEAD_SHA" ] || echo "::warning::PR-Kopf hat sich seit der Planung geändert."
-          base=$(git merge-base "$TAG" origin/pr)
+          git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/ember/pr"
+          [ "$(git rev-parse refs/ember/pr)" = "$HEAD_SHA" ] || echo "::warning::PR-Kopf hat sich seit der Planung geändert."
+          base=$(git merge-base "$TAG" refs/ember/pr)
           # Only what the PR changes against the common base; parts that were merged upstream already
           # in another form drop out of the diff.
-          git diff "$base" origin/pr > ../pr.diff
-          echo "Basis $base, PR-Kopf $(git rev-parse --short origin/pr)"
-          git diff --stat "$base" origin/pr
+          git diff "$base" refs/ember/pr > ../pr.diff
+          echo "Basis $base, PR-Kopf $(git rev-parse --short refs/ember/pr)"
+          git diff --stat "$base" refs/ember/pr
           if git apply --check ../pr.diff 2>/dev/null; then
             git apply ../pr.diff
           elif git apply --reverse --check ../pr.diff 2>/dev/null; then
