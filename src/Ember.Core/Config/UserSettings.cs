@@ -20,10 +20,20 @@ public sealed class ModelEntry
     public List<string>? Args { get; set; }
     /// <summary>The vision projector (mmproj-….gguf), as download URL or path; then the model also reads images.</summary>
     public string? Mmproj { get; set; }
-    /// <summary>The model's own context profiles (same ids as the built-in ones); null: the built-in ones.</summary>
+    /// <summary>More files of a split model (…-00002-of-00002.gguf); they land next to the first one.</summary>
+    public List<ModelPart>? Parts { get; set; }
+    /// <summary>Own context profiles (ids standard, lang, max), e.g. for a MoE model; null: Ember's.</summary>
     public List<LlamaProfile>? Profiles { get; set; }
+    /// <summary>The profile the model starts with until one is picked.</summary>
+    public string? DefaultProfile { get; set; }
     /// <summary>How Pi sets the reasoning effort per request (/thinking, Shift+Tab); null: Pi sends none.</summary>
     public PiThinking? Thinking { get; set; }
+}
+
+public sealed class ModelPart
+{
+    public string Url { get; set; } = "";
+    public string? Sha256 { get; set; }
 }
 
 /// <summary>
@@ -94,9 +104,14 @@ public sealed class UserSettings
     public string ModelsDir { get; set; } = "";
     /// <summary>"auto", "cuda", "vulkan" or "cpu".</summary>
     public string LlamaVariant { get; set; } = "auto";
+    /// <summary>
+    /// Where llama.cpp builds come from: "official" (ggml-org/llama.cpp) or "pr" (Ember's own releases of
+    /// the official build with ggml-org/llama.cpp#33682 in the CUDA backend; CUDA only).
+    /// </summary>
+    public string LlamaSource { get; set; } = "official";
     public string LlamaCurrent { get; set; } = "";
     public int LlamaPort { get; set; } = 8080;
-    /// <summary>Context profile for llama-server: "standard" (96K), "lang" (160K, the default) or "max" (256K).</summary>
+    /// <summary>Context profile for llama-server: "standard", "lang" (the default) or "max"; the sizes depend on the model.</summary>
     public string LlamaProfile { get; set; } = "lang";
     /// <summary>true once the user picked a profile when starting. Until then the default applies, also after it changed ("standard" → "lang").</summary>
     public bool LlamaProfileChosen { get; set; }

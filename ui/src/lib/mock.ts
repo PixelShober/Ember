@@ -23,7 +23,7 @@ export function createMockBridge(): Bridge {
     installDir: 'C:\\Ember\\px', autostart: true,
     configureEnvVars: true, configurePowerShell: true, configureGit: true, configureNpm: true, configurePip: true, configureVsCode: true, configureNuGet: true,
     language: lang === 'auto' ? 'auto' : lang, hideAdvanced: false, teamConfigPath: '\\\\fs01\\entwicklung\\ember\\team.json', autoUpdate: true,
-    modelsDir: '', llamaVariant: 'auto', llamaCurrent: 'b6890-cuda', llamaPort: 8080, llamaProfile: 'lang', llamaArgs: '',
+    modelsDir: '', llamaVariant: 'auto', llamaSource: 'official', llamaCurrent: 'b6890-cuda', llamaPort: 8080, llamaProfile: 'lang', llamaArgs: '',
     models: [],
   };
 
@@ -231,11 +231,18 @@ export function createMockBridge(): Bridge {
     { id: 'lang', context: 163840, kvCache: 'q4_0', mtp: true },
     { id: 'max', context: 262144, kvCache: 'q4_0', mtp: false },
   ];
+  const moeProfiles: AiStatus['profiles'] = [
+    { id: 'standard', context: 131072, kvCache: 'q8_0', mtp: true, fit: true },
+    { id: 'lang', context: 196608, kvCache: 'q8_0', mtp: true, fit: true },
+    { id: 'max', context: 262144, kvCache: 'q8_0', mtp: false, fit: true },
+  ];
   const ai: AiStatus = {
     gpus: [{ name: 'NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU', driver: '581.42', cuda: '13.2', memoryTotalMb: 24463, memoryUsedMb: 1830, powerDraw: 18.4, powerLimit: 175, temperature: 46, utilization: 3 }],
-    llama: { installed: [{ tag: 'b12110', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110-cuda', current: true, complete: true }, { tag: 'b12096', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12096-cuda', current: false, complete: false }],
-      current: 'b12110-cuda', recommendedVariant: 'cuda', serverRunning: false, port: 8080, serverModel: null, serverAlias: null, serverProfile: null, serverContext: null, offloaded: null, lastError: null, loaded: false, device: null, promptTps: null, generationTps: null },
+    llama: { installed: [{ tag: 'b12110+pr33682', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110+pr33682-cuda', current: false, complete: true }, { tag: 'b12110', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110-cuda', current: true, complete: true }, { tag: 'b12096', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12096-cuda', current: false, complete: false }],
+      current: 'b12110-cuda', recommendedVariant: 'cuda', serverRunning: false, port: 8080, serverModel: null, serverAlias: null, serverProfile: null, serverContext: null, offloaded: null, lastError: null, loaded: false, device: null, promptTps: null, generationTps: null, source: 'official', prNumber: 33682 },
     models: [
+      { id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B (UD-IQ4_XS, MoE)', url: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', note: '≈ 32 GB · 24 GB VRAM + 32 GB RAM', downloaded: true, size: 32_036_540_704, path: 'C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', local: false, mine: false, alias: 'qwen4-35b-a3b', mtp: true, mmprojPath: 'C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.mmproj-F16.gguf', mmprojPresent: false, mmprojUrl: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf',
+        partPaths: ['C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'], profiles: moeProfiles, defaultProfile: 'standard' },
       { id: 'qwen3.8-27b', name: 'Qwen3.8-27B (UD-Q4_K_XL)', url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf', note: '≈ 17,6 GB · 24 GB VRAM', downloaded: true, size: 17_612_000_000, path: 'C:\\Ember\\Models\\Qwen3.8-27B-UD-Q4_K_XL.gguf', local: false, mine: false, alias: 'qwen3.8-27b', mtp: true, mmprojPath: 'C:\\Ember\\Models\\Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf', mmprojPresent: true, mmprojUrl: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf' },
       { id: 'inkling-2-mini', name: 'Inkling 2 Mini (IQ4_NL)', url: 'https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf', note: '≈ 17,6 GB · 24 GB VRAM · llama.cpp ab b12600', downloaded: false, size: null, path: 'C:\\Ember\\Models\\Inkling-2-Mini-IQ4_NL.gguf', local: false, mine: false, alias: 'inkling-2-mini', mtp: false, mmprojPath: null, mmprojPresent: false, mmprojUrl: null, profiles: [{ id: 'standard', context: 32768, kvCache: 'q8_0', mtp: false, ubatch: 512 }, { id: 'lang', context: 65536, kvCache: 'q8_0', mtp: false, ubatch: 256 }, { id: 'max', context: 131072, kvCache: 'q8_0', mtp: false, ubatch: 128 }] },
       { id: 'Devstral-Small-Q4_K_M.gguf', name: 'Devstral-Small-Q4_K_M', url: '', note: null, downloaded: true, size: 14_330_000_000, path: 'D:\\KI\\Devstral-Small-Q4_K_M.gguf', local: true, mine: true, alias: 'devstral-small-q4_k_m', mtp: false, mmprojPath: null, mmprojPresent: false, mmprojUrl: null },
@@ -445,15 +452,17 @@ export function createMockBridge(): Bridge {
       const words = String(p.query).toLowerCase().split(/[\s,;]+/).filter(Boolean);
       return all.filter((h) => words.every((w) => (h.name + ' ' + (h.display ?? '') + ' ' + (h.detail ?? '')).toLowerCase().includes(w)));
     },
-    'ai.llama.latest': () => ({ tag: 'b12110' }),
+    'ai.llama.latest': () => ({ tag: user.llamaSource === 'pr' ? 'b12110+pr33682' : 'b12110' }),
     'ai.llama.install': () => { void simulate('llama', 'llama', t('ai.llama.jobs.install'), ['detect', 'release', 'download', 'extract', 'devices', 'cleanup'].map((k) => t(`ai.llama.steps.${k}`))); return null; },
     'ai.llama.select': () => null,
     'ai.server.start': (p) => {
       const m = ai.models.find((x) => x.id === p.model)!;
-      const profile = profiles.find((x) => x.id === p.profile) ?? profiles[0];
+      const list = m.profiles ?? profiles;
+      const profile = list.find((x) => x.id === p.profile) ?? list[0];
       ai.profile = profile.id;
       user.llamaProfile = profile.id;
-      Object.assign(ai.llama, { serverRunning: true, serverModel: m.name, serverAlias: m.alias, serverProfile: profile.id, serverContext: profile.context, offloaded: '65/65', loaded: true, device: 'NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU', promptTps: 1840.2, generationTps: 78.4 });
+      Object.assign(ai.llama, { serverRunning: true, serverModel: m.name, serverAlias: m.alias, serverProfile: profile.id, serverContext: profile.context, offloaded: '65/65', loaded: true, device: 'NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU', promptTps: 1840.2, generationTps: 78.4,
+        gpuWeightsMb: m.profiles ? (profile.id === 'standard' ? 18_920 : 16_480) : 16_120, hostWeightsMb: m.profiles ? (profile.id === 'standard' ? 11_340 : 13_780) : 680 });
       ai.gpus[0].memoryUsedMb = 22_900;
       return null;
     },
@@ -461,7 +470,7 @@ export function createMockBridge(): Bridge {
     'ai.models.addLocal': () => { ai.models.push({ id: 'Mistral-Small-Q4_K_M.gguf', name: 'Mistral-Small-Q4_K_M', url: '', note: null, downloaded: true, size: 13_700_000_000, path: 'D:\\KI\\Mistral-Small-Q4_K_M.gguf', local: true, mine: true, alias: 'mistral-small-q4_k_m', mtp: false, mmprojPath: null, mmprojPresent: false, mmprojUrl: null }); return 'Mistral-Small-Q4_K_M.gguf'; },
     'ai.pi.install': () => { void simulate('pi', 'pi', t('ai.pi.jobs.install'), [t('ai.pi.steps.install'), t('ai.pi.steps.mcp')]).then(() => (ai.pi.installed = true)); return null; },
     'ai.pi.configure': () => { ai.pi.configured = true; if (ai.launch) ai.launch.piExtension = true; return ai.pi.configFile; },
-    'ai.server.choose': (p) => { ai.serverModelId = p.model; if (ai.launch) { ai.launch.profile = p.profile; ai.launch.model = ai.models.find((m) => m.id === p.model)?.name ?? null; } return ai.launch; },
+    'ai.server.choose': (p) => { ai.serverModelId = p.model; ai.profiles = ai.models.find((m) => m.id === p.model)?.profiles ?? profiles; if (ai.launch) { ai.launch.profile = p.profile; ai.launch.model = ai.models.find((m) => m.id === p.model)?.name ?? null; } return ai.launch; },
     'ai.pi.packages': async () => {
       await wait(400);
       const pkg = (id: string, npm: string, installed: string | null, latest: string) => ({ id, npm, note: null, installed, latest, updateAvailable: !!installed && installed !== latest });

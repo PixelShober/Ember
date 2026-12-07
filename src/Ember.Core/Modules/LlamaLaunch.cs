@@ -43,7 +43,7 @@ public static class LlamaLaunch
     {
         var build = LlamaCpp.TryCurrent(s);
         var model = Model(s, team);
-        var profile = LlamaCpp.Profile(s.LlamaProfile, model);
+        var profile = LlamaCpp.Profile(s, model);
         string? reason = build == null ? "noBuild" : !build.Complete ? "noCudaRuntime" : model == null ? "noModel" : null;
 
         var config = new JsonObject
