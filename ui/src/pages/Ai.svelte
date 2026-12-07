@@ -69,8 +69,7 @@
 
   /** Models the server can start: downloaded, or a local file that exists. */
   const ready = $derived(status?.models.filter((m) => m.downloaded) ?? []);
-
-  /** The chosen model's own profiles (Qwen4: 128K/192K/256K with q8_0), else the built-in ones. */
+  /** The chosen model's own profiles (Qwen4: 128K/192K/256K with q8_0, Inkling: 32K/64K/128K), else the built-in ones. */
   const modelProfiles = $derived(status?.models.find((m) => m.id === serverModel)?.profiles ?? status?.profiles ?? []);
   function profileLabel(p: LlamaProfile) {
     return t('ai.server.profileOption', {

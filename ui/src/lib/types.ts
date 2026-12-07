@@ -597,6 +597,8 @@ export interface ModelState {
   profiles?: LlamaProfile[] | null;
   /** The profile it starts with until one is picked. */
   defaultProfile?: LlamaProfile['id'] | null;
+  /** Pi sets the reasoning effort per request (/thinking); null: it sends none. */
+  thinking?: { levels: Record<string, string | null>; enableThinking: boolean; budget: boolean } | null;
 }
 
 export interface PiPackageState {
@@ -616,6 +618,8 @@ export interface LlamaProfile {
   mtp: boolean;
   /** llama.cpp places the weights itself (--fit) and moves MoE experts to RAM when VRAM runs short. */
   fit?: boolean;
+  /** -ub; null: llama.cpp's default (512). */
+  ubatch?: number | null;
 }
 
 export interface PiState {

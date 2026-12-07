@@ -869,7 +869,7 @@
       "profileOption": "{name} – {context} Kontext, KV {kv}, MTP {mtp}",
       "mtpOn": "an",
       "mtpOff": "aus",
-      "profileHint": "Die Größen hängen vom Modell ab. Qwen3.8 liegt in allen Profilen ganz im VRAM (-ngl 99). Bei Qwen4 (MoE) verteilt llama.cpp die Gewichte selbst (--fit): Es hält 1 GB VRAM frei und legt bei großem Kontext einen Teil der Experten in den RAM. Fang mit „standard“ an.",
+      "profileHint": "Die Größen hängen vom Modell ab. Qwen3.8 und Inkling liegen in allen Profilen ganz im VRAM (-ngl 99), Inkling mit weniger Kontext und kleineren Batches. Bei Qwen4 (MoE) verteilt llama.cpp die Gewichte selbst (--fit): Es hält 1 GB VRAM frei und legt bei großem Kontext einen Teil der Experten in den RAM. Fang mit „standard“ an.",
       "check": "Prüfung",
       "offloaded": "{layers} Schichten auf der GPU",
       "offloadedPartial": "Nur {layers} Schichten auf der GPU. Der Rest rechnet auf der CPU, das kostet viel Tempo. Kleineres Profil wählen oder andere Programme von der NVIDIA nehmen.",
