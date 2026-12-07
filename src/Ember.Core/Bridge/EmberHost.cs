@@ -706,7 +706,7 @@ public sealed class EmberHost : IDisposable
                 // The profiles of the model that starts next; every model also lists its own (ModelState.Profiles).
                 profiles = LlamaCpp.ProfilesFor(next),
                 profile = profile.Id,
-                pi = PiAgent.State(alias, llama.ServerContext ?? profile.Context, Settings.LlamaPort, model?.MmprojPresent ?? false),
+                pi = PiAgent.State(alias, llama.ServerContext ?? LlamaCpp.Profile(Settings, model).Context, Settings.LlamaPort, model?.MmprojPresent ?? false, model?.Thinking),
             };
         });
         b.Register("ai.llama.latest", async ct =>
@@ -754,6 +754,8 @@ public sealed class EmberHost : IDisposable
             await LlamaCpp.CheckBeforeStartAsync(Settings, ct);
             LlamaCpp.StartServer(Settings, model);
             LlamaLaunch.Sync(Settings, Team.Config);
+            // Pi, once connected, follows the model that now runs (alias, context, images).
+            PiAgent.Follow(model.Alias, LlamaCpp.Profile(Settings, model).Context, Settings.LlamaPort, model.MmprojPresent, model.Thinking);
             return null;
         });
         // Model and profile for the next start, also without Ember (Pi, start script): llama.json follows.
@@ -767,7 +769,11 @@ public sealed class EmberHost : IDisposable
                 Settings.LlamaProfileChosen = true;
             }
             Settings.Save();
-            return Task.FromResult<object?>(LlamaLaunch.Sync(Settings, Team.Config));
+            var launch = LlamaLaunch.Sync(Settings, Team.Config);
+            // Pi, once connected, follows the model the next start uses.
+            if (LlamaLaunch.Model(Settings, Team.Config) is { } next)
+                PiAgent.Follow(next.Alias, LlamaCpp.Profile(Settings, next).Context, Settings.LlamaPort, next.MmprojPresent, next.Thinking);
+            return Task.FromResult<object?>(launch);
         });
         // A llama.cpp folder that already works (e.g. C:\llama): Ember starts that build instead of its own.
         b.Register("ai.llama.useFolder", async (args, _) =>
@@ -825,7 +831,7 @@ public sealed class EmberHost : IDisposable
             var model = models.FirstOrDefault(m => m.Alias == llama.ServerAlias) ?? LlamaLaunch.Model(Settings, Team.Config);
             var alias = llama.ServerAlias ?? model?.Alias ?? Models.Qwen.Alias!;
             var context = llama.ServerContext ?? LlamaCpp.Profile(Settings, model).Context;
-            var file = PiAgent.Configure(alias, context, Settings.LlamaPort, model?.MmprojPresent ?? false);
+            var file = PiAgent.Configure(alias, context, Settings.LlamaPort, model?.MmprojPresent ?? false, model?.Thinking);
             // Pi starts llama-server by itself from now on.
             LlamaLaunch.Sync(Settings, Team.Config);
             LlamaLaunch.InstallPiExtension();

@@ -38,8 +38,8 @@ public static class PiAgent
 
     public static string Command(string alias) => $"pi --provider {Provider} --model {alias}";
 
-    public static PiState State(string alias, int context, int port, bool vision = false) =>
-        new(Exe != null, Tools.Npm != null, IsConfigured(ReadConfig(), alias, context, port, vision), ConfigFile, Command(alias),
+    public static PiState State(string alias, int context, int port, bool vision = false, PiThinking? thinking = null) =>
+        new(Exe != null, Tools.Npm != null, IsConfigured(ReadConfig(), alias, context, port, vision, thinking), ConfigFile, Command(alias),
             InstalledVersion(Package));
 
     // ------------------------------------------------------------------ extensions
@@ -246,13 +246,13 @@ public static class PiAgent
         }
     }
 
-    internal static bool IsConfigured(JsonObject? config, string alias, int context, int port, bool vision = false)
+    internal static bool IsConfigured(JsonObject? config, string alias, int context, int port, bool vision = false, PiThinking? thinking = null)
     {
         var provider = config?["providers"]?[Provider];
         if ((string?)provider?["baseUrl"] != BaseUrl(port)) return false;
         return provider?["models"] is JsonArray models &&
-               models.Any(m => (string?)m?["id"] == alias && (int?)m?["contextWindow"] == context &&
-                               (m?["input"] as JsonArray)?.Any(i => (string?)i == "image") == vision);
+               models.Any(m => m is JsonObject model && (string?)model["id"] == alias &&
+                               JsonNode.DeepEquals(model, ModelJson(alias, context, vision, thinking)));
     }
 
     static string BaseUrl(int port) => $"http://127.0.0.1:{port}/v1";
@@ -261,7 +261,7 @@ public static class PiAgent
     /// Sets the provider "llama-cpp" in models.json; other providers stay. contextWindow must match the
     /// server's context, only then does Pi know when to summarize the conversation.
     /// </summary>
-    internal static string Apply(string? json, string alias, int context, int port, bool vision = false)
+    internal static string Apply(string? json, string alias, int context, int port, bool vision = false, PiThinking? thinking = null)
     {
         JsonObject root;
         try
@@ -278,28 +278,68 @@ public static class PiAgent
             ["baseUrl"] = BaseUrl(port),
             ["api"] = "openai-completions",
             ["apiKey"] = "none",
-            ["models"] = new JsonArray(new JsonObject
-            {
-                ["id"] = alias,
-                // With the vision projector (--mmproj) the model also takes screenshots and pictures.
-                ["input"] = vision ? new JsonArray("text", "image") : new JsonArray("text"),
-                ["contextWindow"] = context,
-                ["maxTokens"] = MaxTokens,
-            }),
+            ["models"] = new JsonArray(ModelJson(alias, context, vision, thinking)),
         };
         root["providers"] = providers;
         return json is { Length: > 0 } ? Json.WriteLike(root, json) : root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
 
-    public static string Configure(string alias, int context, int port, bool vision = false)
+    /// <summary>
+    /// The model in models.json. With reasoning, Pi's thinking level (/thinking, Shift+Tab) goes to
+    /// llama-server per request as chat_template_kwargs.reasoning_effort; llama-server merges it over its
+    /// own --chat-template-kwargs, which stay the default for the web UI and other clients.
+    /// </summary>
+    internal static JsonObject ModelJson(string alias, int context, bool vision, PiThinking? thinking)
+    {
+        var model = new JsonObject
+        {
+            ["id"] = alias,
+            // With the vision projector (--mmproj) the model also takes screenshots and pictures.
+            ["input"] = vision ? new JsonArray("text", "image") : new JsonArray("text"),
+            ["contextWindow"] = context,
+            ["maxTokens"] = MaxTokens,
+        };
+        if (thinking == null) return model;
+        model["reasoning"] = true;
+        var levels = new JsonObject();
+        foreach (var (level, value) in thinking.Levels) levels[level] = value;
+        model["thinkingLevelMap"] = levels;
+        var kwargs = new JsonObject { ["reasoning_effort"] = new JsonObject { ["$var"] = "thinking.effort" } };
+        if (thinking.EnableThinking) kwargs["enable_thinking"] = new JsonObject { ["$var"] = "thinking.enabled" };
+        var compat = new JsonObject { ["thinkingFormat"] = "chat-template", ["chatTemplateKwargs"] = kwargs };
+        // Pi's budget per level (low 2048, medium 8192, high up to maxTokens), cut off by llama-server.
+        if (thinking.Budget) compat["thinkingTokenBudgetField"] = "thinking_budget_tokens";
+        model["compat"] = compat;
+        return model;
+    }
+
+    public static string Configure(string alias, int context, int port, bool vision = false, PiThinking? thinking = null)
     {
         var existing = File.Exists(ConfigFile) ? File.ReadAllText(ConfigFile) : null;
-        var updated = Apply(existing, alias, context, port, vision);
+        var updated = Apply(existing, alias, context, port, vision, thinking);
         Directory.CreateDirectory(Path.GetDirectoryName(ConfigFile)!);
         if (existing != null) File.Copy(ConfigFile, ConfigFile + ".bak", overwrite: true);
         File.WriteAllText(ConfigFile, updated);
         Log.Info(L.T("ai.pi.configured", ("path", ConfigFile), ("model", alias), ("context", context)), "pi");
         return ConfigFile;
+    }
+
+    /// <summary>
+    /// After a model or profile switch: once Pi is connected (provider in models.json), it follows the model
+    /// and its context, so switching between models is one click in Ember. Not connected: nothing changes.
+    /// </summary>
+    public static void Follow(string alias, int context, int port, bool vision = false, PiThinking? thinking = null)
+    {
+        var config = ReadConfig();
+        if (config?["providers"]?[Provider] == null || IsConfigured(config, alias, context, port, vision, thinking)) return;
+        try
+        {
+            Configure(alias, context, port, vision, thinking);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EmberException)
+        {
+            Log.Warn(ex.Message, "pi");
+        }
     }
 
     /// <summary>npm install -g of Pi, then its MCP extension; npm goes through px with the company certificates.</summary>
