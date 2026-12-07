@@ -523,6 +523,14 @@ export interface LlamaInstall {
   complete: boolean;
 }
 
+/** Where llama.cpp PR #33682 stands; officialTag once an official build for this machine contains the merge. */
+export interface LlamaPrState {
+  number: number;
+  state: 'open' | 'merged' | 'closed';
+  mergedAt: string | null;
+  officialTag: string | null;
+}
+
 export interface LlamaStatus {
   installed: LlamaInstall[];
   current: string | null;

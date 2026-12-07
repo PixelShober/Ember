@@ -149,4 +149,28 @@ public class Qwen4Tests
         Assert.Equal(16000.0, w.Gpu);
         Assert.Equal(11590.5, w.Host);
     }
+
+    [Fact]
+    public void Pr_state_says_when_the_official_build_is_enough()
+    {
+        static System.Text.Json.JsonElement Pull(string json) => System.Text.Json.JsonDocument.Parse(json).RootElement;
+
+        var open = LlamaCpp.PrStateFrom(Pull("""{"state":"open","merged":false,"merged_at":null}"""), null, null);
+        Assert.Equal(new LlamaPrState(33682, "open", null, null), open);
+
+        var closed = LlamaCpp.PrStateFrom(Pull("""{"state":"closed","merged":false,"merged_at":null}"""), null, null);
+        Assert.Equal("closed", closed.State);
+
+        var merged = Pull("""{"state":"closed","merged":true,"merged_at":"2026-12-20T14:05:00Z","merge_commit_sha":"abc"}""");
+        // Merged, but the newest official build is older than the merge.
+        var waiting = LlamaCpp.PrStateFrom(merged, "b13100", "behind");
+        Assert.Equal("merged", waiting.State);
+        Assert.Equal(new DateTime(2026, 12, 20, 14, 5, 0, DateTimeKind.Utc), waiting.MergedAt);
+        Assert.Null(waiting.OfficialTag);
+        Assert.Null(LlamaCpp.PrStateFrom(merged, null, null).OfficialTag);
+
+        // The official build contains the merge commit: "official" is enough.
+        Assert.Equal("b13120", LlamaCpp.PrStateFrom(merged, "b13120", "ahead").OfficialTag);
+        Assert.Equal("b13120", LlamaCpp.PrStateFrom(merged, "b13120", "identical").OfficialTag);
+    }
 }

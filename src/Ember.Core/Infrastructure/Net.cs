@@ -255,6 +255,22 @@ public static class Net
         return null;
     }
 
+    /// <summary>One GET on the GitHub API (path like "repos/owner/name/pulls/1"); null when the rate limit is hit.</summary>
+    public static async Task<JsonElement?> GitHubApiAsync(HttpClient http, string path, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/" + path);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await http.SendAsync(request, ct);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            Log.Warn(L.T("net.githubRateLimit"));
+            return null;
+        }
+        EnsureOk(response);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.Clone();
+    }
+
     static ReleaseInfo ParseRelease(JsonElement release)
     {
         var tag = release.GetProperty("tag_name").GetString() ?? "?";

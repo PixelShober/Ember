@@ -91,6 +91,12 @@ public sealed record LlamaStatus(IReadOnlyList<LlamaInstall> Installed, string? 
                                  bool External = false, double? GpuWeightsMb = null, double? HostWeightsMb = null,
                                  string Source = "official", int PrNumber = LlamaCpp.PrNumber);
 
+/// <summary>
+/// Where llama.cpp PR #33682 stands. State: "open", "merged" or "closed" (closed without merge).
+/// OfficialTag: the newest official build for this machine once it contains the merge, else null.
+/// </summary>
+public sealed record LlamaPrState(int Number, string State, DateTime? MergedAt, string? OfficialTag);
+
 /// <summary>Context size and KV cache for llama-server.</summary>
 /// <param name="Fit">
 /// false: all weights on the GPU (-ngl 99). true: no -ngl, so llama.cpp fits the model itself (--fit, on by
@@ -214,6 +220,59 @@ public static class LlamaCpp
         source == "pr"
             ? Net.FindReleaseAsync(http, AppInfo.GitHubRepo, r => PrRelease.IsMatch(r.Tag) && TryPickAssets(r.AssetUrls, variant, cuda) != null, 40, ct)
             : Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct);
+
+    static (string Key, DateTime At, LlamaPrState State)? _prState;
+
+    /// <summary>
+    /// Asks GitHub whether PR #33682 has been merged, and if so whether the newest official build for
+    /// this machine already contains it: then the source "official" is enough. Asked at most every
+    /// six hours while the PR is open, every hour while the merge has not reached an official build yet.
+    /// Null when GitHub's rate limit is hit.
+    /// </summary>
+    public static async Task<LlamaPrState?> PrStateAsync(UserSettings s, EffectiveSettings eff, CancellationToken ct)
+    {
+        var variant = await RecommendVariantAsync(s, ct);
+        var cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
+        var key = variant + "/" + cuda;
+        if (_prState is { } cached && cached.Key == key && DateTime.Now - cached.At < PrStateMaxAge(cached.State)) return cached.State;
+
+        var (http, _) = await Net.SmartClientAsync(eff, TimeSpan.FromSeconds(30));
+        using (http)
+        {
+            if (await Net.GitHubApiAsync(http, $"repos/{Repo}/pulls/{PrNumber}", ct) is not { } pull) return null;
+            string? official = null, compare = null;
+            if (pull.Bool("merged") == true && pull.Str("merge_commit_sha") is { Length: > 0 } sha &&
+                await FindAsync(http, "official", variant, cuda, ct) is { } release)
+            {
+                official = release.Tag;
+                compare = (await Net.GitHubApiAsync(http, $"repos/{Repo}/compare/{sha}...{release.Tag}", ct))?.Str("status");
+            }
+            var state = PrStateFrom(pull, official, compare);
+            _prState = (key, DateTime.Now, state);
+            return state;
+        }
+    }
+
+    /// <summary>
+    /// The PR's state from the pull request (GitHub API) and, after a merge, the comparison of the merge
+    /// commit with the newest official build: "ahead" or "identical" means the build contains it.
+    /// </summary>
+    internal static LlamaPrState PrStateFrom(JsonElement pull, string? officialTag, string? compareStatus)
+    {
+        bool merged = pull.Bool("merged") == true;
+        var state = merged ? "merged" : pull.Str("state") == "closed" ? "closed" : "open";
+        DateTime? mergedAt = merged && DateTime.TryParse(pull.Str("merged_at"), CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        var contains = merged && compareStatus is "ahead" or "identical";
+        return new LlamaPrState(PrNumber, state, mergedAt, contains ? officialTag : null);
+    }
+
+    static TimeSpan PrStateMaxAge(LlamaPrState state) => state switch
+    {
+        { State: "open" } => TimeSpan.FromHours(6),
+        { State: "merged", OfficialTag: null } => TimeSpan.FromHours(1),
+        _ => TimeSpan.FromDays(1),
+    };
 
     /// <summary>The tag as Ember names the build folder: "b13041", or "b13041+pr33682" for a PR build.</summary>
     internal static string InstallTag(ReleaseInfo release) =>

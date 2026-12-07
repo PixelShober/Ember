@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { api, forget, app, confirm, copyText, run, toast } from '../lib/app.svelte';
   import { t } from '../lib/i18n.svelte';
-  import { formatBytes } from '../lib/format';
-  import type { AiStatus, LlamaProfile, ModelState, PiPackageState, SettingsView, UserSettings } from '../lib/types';
+  import { formatBytes, formatDate } from '../lib/format';
+  import type { AiStatus, LlamaPrState, LlamaProfile, ModelState, PiPackageState, SettingsView, UserSettings } from '../lib/types';
   import Icon from '../lib/components/Icon.svelte';
   import Calcifer from '../lib/components/Calcifer.svelte';
   import JobView from '../lib/components/JobView.svelte';
@@ -41,6 +41,16 @@
   let latest = $state<string | null>(null);
   function loadLatest() { void api<{ tag: string | null }>('ai.llama.latest').then((r) => (latest = r.tag)).catch(() => {}); }
   onMount(loadLatest);
+
+  // Has the llama.cpp PR been merged? Once an official build contains it, "official" is enough.
+  let prState = $state<LlamaPrState | null>(null);
+  onMount(() => { void api<LlamaPrState | null>('ai.llama.prState').then((r) => (prState = r)).catch(() => {}); });
+  const prMerged = $derived(prState?.state === 'merged');
+  async function switchToOfficial() {
+    if (!settings) return;
+    settings.llamaSource = 'official';
+    await changeSource();
+  }
   const prNumber = $derived(status?.llama.prNumber ?? 33682);
   const isPr = (tag: string) => tag.endsWith(`+pr${prNumber}`);
   /** "b13041+pr33682" → "b13041 + PR #33682" for the buttons. */
@@ -221,7 +231,22 @@
       {/if}
     </div>
     {#if status?.llama.recommendedVariant === 'cuda'}<p class="small muted hint">{t('ai.llama.cudaHint')}</p>{/if}
-    {#if settings?.llamaSource === 'pr'}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: String(prNumber) })}</p>{/if}
+    {#if settings?.llamaSource === 'pr' && (!prState || prState.state === 'open')}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: String(prNumber) })}</p>{/if}
+    {#if prState && (settings?.llamaSource === 'pr' || prState.state !== 'open')}
+      <p class="small hint pr-state">
+        <span class="badge {prMerged ? 'ok' : prState.state === 'closed' ? 'warn' : 'info'}">{t(`ai.llama.prState.badge.${prState.state}`, { pr: String(prNumber) })}</span>
+        {#if prMerged && prState.officialTag}
+          {t('ai.llama.prState.released', { pr: String(prNumber), date: formatDate(prState.mergedAt, false), tag: prState.officialTag })}
+        {:else if prMerged}
+          {t('ai.llama.prState.merged', { pr: String(prNumber), date: formatDate(prState.mergedAt, false) })}
+        {:else}
+          {t(`ai.llama.prState.${prState.state}`, { pr: String(prNumber) })}
+        {/if}
+        {#if prMerged && prState.officialTag && settings?.llamaSource === 'pr'}
+          <button class="btn small" onclick={switchToOfficial}>{t('ai.llama.prState.switch')}</button>
+        {/if}
+      </p>
+    {/if}
     {#if status?.llama.installed.length}
       <div class="table-scroll"><table class="table">
         <tbody>
@@ -443,6 +468,8 @@
   .check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .error { color: var(--error); }
   .hint { margin: -4px 0 10px; }
+  .pr-state .badge { margin-right: 6px; }
+  .pr-state .btn { margin-left: 8px; vertical-align: middle; }
   .ext-title { margin-top: 10px; }
   .launch { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
   .launch-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

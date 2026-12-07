@@ -69,6 +69,15 @@ Die PR-Builds baut der Workflow `llama.cpp mit PR #33682` in Embers GitHub Actio
 
 Builds beider Quellen bleiben nebeneinander liegen, je die zwei neuesten. Mit „Verwenden“ schaltest du zwischen offiziell und PR um, gleichzeitig laufen lassen geht nicht: Zwei Server mit je rund 20 GB Modell passen nicht in 24 GB VRAM. Wird der PR gemergt, baut der Workflow nichts mehr. Dann steckt die Änderung im offiziellen Build, und du stellst die Quelle zurück auf „offiziell“.
 
+Ob es so weit ist, zeigt Ember unter der Quellenwahl. Dazu fragt es beim Öffnen der Seite bei GitHub nach, höchstens alle sechs Stunden:
+
+- **PR #33682 offen**: weiter mit den PR-Builds.
+- **PR #33682 gemergt**, noch ohne offiziellen Build: Die Änderung ist in llama.cpp, aber noch in keinem Windows-Release für deinen Rechner. Ember fragt dann stündlich nach.
+- **PR #33682 gemergt** mit Build-Nummer: Der neueste offizielle Build enthält den Merge, das prüft Ember über den Merge-Commit. Mit „Auf ‚offiziell‘ wechseln“ stellst du die Quelle um und installierst dann den offiziellen Build.
+- **PR #33682 geschlossen**: ohne Merge zu. Neue PR-Builds gibt es dann nicht mehr, die installierten laufen weiter.
+
+Steht die Quelle auf „offiziell“, zeigt Ember die Zeile nur, wenn sich am PR etwas getan hat.
+
 Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“), wenn die aktive Version die neueste für diesen Rechner ist, **orange** („Update auf b…“), wenn es eine neuere gibt. Welche die neueste ist, fragt Ember höchstens einmal pro Stunde bei GitHub nach, passend zu Variante und CUDA-Version. Ohne Netz bleibt der Knopf beim normalen „Neueste Version installieren“.
 
 ## Modelle

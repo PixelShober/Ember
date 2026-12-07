@@ -721,6 +721,18 @@ public sealed class EmberHost : IDisposable
                 return new { tag = (string?)null };   // offline: the button stays neutral
             }
         });
+        b.Register("ai.llama.prState", async ct =>
+        {
+            try
+            {
+                return (object?)await LlamaCpp.PrStateAsync(Settings, Effective, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Debug("llama PR state: " + Net.Describe(ex));
+                return null;   // offline: no line about the PR
+            }
+        });
         b.Register("ai.llama.install", () =>
         {
             return Jobs.Start("llama", "llama", L.T("ai.llama.jobs.install"), LlamaCpp.InstallSteps(Settings, Effective, current =>

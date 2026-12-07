@@ -778,6 +778,18 @@
       },
       "sourceHint": "„mit PR #{pr}“ ist das offizielle Windows-Release mit einem CUDA-Backend aus dem offenen Pull Request ggml-org/llama.cpp#{pr}: schneller beim Schreiben mit q8_0-KV-Cache und langem Kontext (Qwen4). Embers GitHub Actions bauen es täglich, nur für CUDA. Die Builds beider Quellen bleiben nebeneinander liegen, „Verwenden“ schaltet um.",
       "prBadge": "PR #{pr}",
+      "prState": {
+        "badge": {
+          "open": "PR #{pr} offen",
+          "merged": "PR #{pr} gemergt",
+          "closed": "PR #{pr} geschlossen"
+        },
+        "open": "Ob er gemergt ist, fragt Ember beim Öffnen dieser Seite bei GitHub nach, höchstens alle sechs Stunden.",
+        "merged": "Seit {date} in llama.cpp. Sobald ein offizieller Build ihn enthält, reicht die Quelle „offiziell“.",
+        "released": "Seit {date} in llama.cpp, der offizielle Build {tag} enthält ihn. Die Quelle „offiziell“ reicht jetzt, neue PR-Builds kommen nicht mehr.",
+        "closed": "Ohne Merge geschlossen. Neue PR-Builds kommen nicht mehr, die installierten bleiben nutzbar.",
+        "switch": "Auf „offiziell“ wechseln"
+      },
       "jobs": {
         "install": "llama.cpp installieren"
       },
