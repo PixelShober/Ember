@@ -80,24 +80,47 @@ public sealed record LlamaInstall(string Tag, string Variant, string Path, bool 
 /// <param name="PromptTps">Tokens per second while reading the prompt, from the last request.</param>
 /// <param name="GenerationTps">Tokens per second while writing the answer, from the last request.</param>
 /// <param name="External">Started without Ember (by Pi or the start script); Ember can still stop it.</param>
+/// <param name="GpuWeightsMb">Model weights in graphics memory, from "CUDA0 model buffer size = … MiB".</param>
+/// <param name="HostWeightsMb">Model weights in system memory (CPU, CPU_Mapped, CUDA_Host): with a MoE model the experts
+/// llama.cpp moved out of VRAM, plus tables that always stay there (Qwen4's n-gram table, read from disk on demand).</param>
+/// <param name="Source">"official" or "pr": where Ember gets llama.cpp builds from (UserSettings.LlamaSource).</param>
 public sealed record LlamaStatus(IReadOnlyList<LlamaInstall> Installed, string? Current, string RecommendedVariant,
                                  bool ServerRunning, int Port, string? ServerModel, string? ServerAlias, string? ServerProfile,
                                  int? ServerContext, string? Offloaded, string? LastError,
                                  bool Loaded = false, string? Device = null, double? PromptTps = null, double? GenerationTps = null,
-                                 bool External = false);
+                                 bool External = false, double? GpuWeightsMb = null, double? HostWeightsMb = null,
+                                 string Source = "official", int PrNumber = LlamaCpp.PrNumber);
 
-/// <summary>Context size and KV cache for llama-server; the weights stay fully in VRAM in every profile.</summary>
-public sealed record LlamaProfile(string Id, int Context, string KvCache, bool Mtp);
+/// <summary>Context size and KV cache for llama-server.</summary>
+/// <param name="Fit">
+/// false: all weights on the GPU (-ngl 99). true: no -ngl, so llama.cpp fits the model itself (--fit, on by
+/// default): with a large context it moves MoE experts to system memory and keeps 1 GiB of VRAM free,
+/// instead of spilling into Windows' shared GPU memory unnoticed.
+/// </param>
+public sealed record LlamaProfile(string Id, int Context, string KvCache, bool Mtp, bool Fit = false);
 
 /// <summary>llama.cpp from github.com/ggml-org/llama.cpp: pick the right Windows build, install and update it.</summary>
 public static class LlamaCpp
 {
     const string Repo = "ggml-org/llama.cpp";
+    /// <summary>
+    /// The open llama.cpp pull request whose builds Ember offers as a second source: sparse decode for a
+    /// q8_0 K/V cache on CUDA (Qwen4 at long context). Built by .github/workflows/llama-pr.yml in Ember's
+    /// own repository: the official Windows release with ggml-cuda.dll swapped for one with the patch.
+    /// </summary>
+    public const int PrNumber = 33682;
+    /// <summary>Releases "llama-b13041-pr33682" in Ember's repository.</summary>
+    static readonly Regex PrRelease = new($@"^llama-(b\d+)-pr{PrNumber}$", RegexOptions.IgnoreCase);
+    /// <summary>The folder name part of a PR build: "b13041+pr33682" (no dash, Installed splits tag and variant at the first one).</summary>
+    public static string PrTag(string build) => $"{build}+pr{PrNumber}";
+    public static bool IsPrBuild(string tag) => tag.EndsWith($"+pr{PrNumber}", StringComparison.OrdinalIgnoreCase);
+    public static string Source(UserSettings s) => s.LlamaSource == "pr" ? "pr" : "official";
     static Process? _server;
     static string? _serverModel, _serverAlias, _serverProfile, _offloaded, _lastError, _device;
     static bool _loaded;
     static double? _promptTps, _genTps;
     static int? _serverContext;
+    static Weights _weights = new();
     // Process ids nvidia-smi listed as computing on the GPU: checked once per server process.
     static readonly Dictionary<int, string> _gpuByPid = new();
 
@@ -112,7 +135,31 @@ public static class LlamaCpp
         new LlamaProfile("max", 262144, "q4_0", false),
     };
 
-    public static LlamaProfile Profile(string? id) => Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.First(p => p.Id == "lang");
+    /// <summary>
+    /// For Qwen4-35B-A3B (MoE, ~19 GiB of weights on the GPU at UD-IQ4_XS) on 24 GB: always q8_0, which
+    /// costs ~11 KiB per token on the 10 full-attention layers (plus the small indexer cache), keeps the
+    /// quality, and is the cache the llama.cpp PR speeds up. 128K fits next to the weights; at 192K and
+    /// 256K llama.cpp moves some experts to RAM (--fit). MTP off at 256K, like the other model.
+    /// </summary>
+    public static readonly IReadOnlyList<LlamaProfile> MoeProfiles = new[]
+    {
+        new LlamaProfile("standard", 131072, "q8_0", true, Fit: true),
+        new LlamaProfile("lang", 196608, "q8_0", true, Fit: true),
+        new LlamaProfile("max", 262144, "q8_0", false, Fit: true),
+    };
+
+    public static IReadOnlyList<LlamaProfile> ProfilesFor(ModelState? model) => model?.Profiles is { Count: > 0 } own ? own : Profiles;
+
+    public static LlamaProfile Profile(string? id, ModelState? model = null)
+    {
+        var list = ProfilesFor(model);
+        return list.FirstOrDefault(p => p.Id == id) ?? list.FirstOrDefault(p => p.Id == model?.DefaultProfile)
+               ?? list.FirstOrDefault(p => p.Id == "lang") ?? list[0];
+    }
+
+    /// <summary>The profile the next start uses: the one picked, else the model's own default, else "lang".</summary>
+    public static LlamaProfile Profile(UserSettings s, ModelState? model) =>
+        Profile(s.LlamaProfileChosen || model?.DefaultProfile == null ? s.LlamaProfile : model.DefaultProfile, model);
 
     public static IReadOnlyList<LlamaInstall> Installed(UserSettings s)
     {
@@ -147,17 +194,29 @@ public static class LlamaCpp
     {
         var variant = await RecommendVariantAsync(s, ct);
         var cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
-        var key = variant + "/" + cuda;
+        var source = Source(s);
+        var key = variant + "/" + cuda + "/" + source;
         if (_latest is { } cached && cached.Key == key && DateTime.Now - cached.At < TimeSpan.FromHours(1)) return cached.Tag;
         var (http, _) = await Net.SmartClientAsync(eff, TimeSpan.FromSeconds(30));
         using (http)
         {
-            var release = await Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct);
+            var release = await FindAsync(http, source, variant, cuda, ct);
             if (release == null) return null;
-            _latest = (key, DateTime.Now, release.Tag);
-            return release.Tag;
+            var tag = InstallTag(release);
+            _latest = (key, DateTime.Now, tag);
+            return tag;
         }
     }
+
+    /// <summary>The newest release with a Windows build for this machine, from llama.cpp or (source "pr") from Ember's own repository.</summary>
+    static Task<ReleaseInfo?> FindAsync(HttpClient http, string source, string variant, string? cuda, CancellationToken ct) =>
+        source == "pr"
+            ? Net.FindReleaseAsync(http, AppInfo.GitHubRepo, r => PrRelease.IsMatch(r.Tag) && TryPickAssets(r.AssetUrls, variant, cuda) != null, 40, ct)
+            : Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct);
+
+    /// <summary>The tag as Ember names the build folder: "b13041", or "b13041+pr33682" for a PR build.</summary>
+    internal static string InstallTag(ReleaseInfo release) =>
+        PrRelease.Match(release.Tag) is { Success: true } m ? PrTag(m.Groups[1].Value) : release.Tag;
 
     public static async Task<string> RecommendVariantAsync(UserSettings s, CancellationToken ct)
     {
@@ -177,15 +236,17 @@ public static class LlamaCpp
         {
             var device = _device ?? (_loaded ? await GpuOfAsync(own.Id, ct) : null);
             return new(installed, current, variant, true, s.LlamaPort, _serverModel, _serverAlias, _serverProfile, _serverContext,
-                       _offloaded, _lastError, _loaded, device, _promptTps, _genTps);
+                       _offloaded, _lastError, _loaded, device, _promptTps, _genTps,
+                       GpuWeightsMb: _weights.Gpu, HostWeightsMb: _weights.Host, Source: Source(s));
         }
 
         // Started by Pi or the start script: what it runs comes from llama.json, the rest from its log and port.
         using var external = LlamaLaunch.ExternalServer(_server);
-        if (external == null) return new(installed, current, variant, false, s.LlamaPort, null, null, null, null, null, _lastError);
+        if (external == null) return new(installed, current, variant, false, s.LlamaPort, null, null, null, null, null, _lastError, Source: Source(s));
         var (model, alias, profile, context) = LlamaLaunch.Started();
         string? offloaded = null, logDevice = null, error = null;
         double? promptTps = null, genTps = null;
+        var weights = new Weights();
         // The log belongs to this process only if it was written after the start (the script logs to its console).
         var logFresh = File.Exists(LlamaLaunch.LogFile) && File.GetLastWriteTime(LlamaLaunch.LogFile) >= SafeStart(external).AddSeconds(-5);
         foreach (var line in logFresh ? LlamaLaunch.LogTail() : Array.Empty<string>())
@@ -193,12 +254,13 @@ public static class LlamaCpp
             if (Offloaded(line) is { } layers) offloaded = layers;
             logDevice ??= Device(line);
             if (Speed(line) is { } speed) { if (speed.Prompt) promptTps = speed.Tps; else genTps = speed.Tps; }
+            weights.Add(line);
             if (IsError(line)) error = line.Trim();
         }
         var loaded = await AnswersAsync(s.LlamaPort, ct);
         var gpu = logDevice ?? (loaded ? await GpuOfAsync(external.Id, ct) : null);
         return new(installed, current, variant, true, s.LlamaPort, model, alias, profile, context, offloaded, error,
-                   loaded, gpu, promptTps, genTps, External: true);
+                   loaded, gpu, promptTps, genTps, External: true, GpuWeightsMb: weights.Gpu, HostWeightsMb: weights.Host, Source: Source(s));
     }
 
     static DateTime SafeStart(Process p)
@@ -283,7 +345,10 @@ public static class LlamaCpp
             {
                 variant = await RecommendVariantAsync(settings, ct);
                 cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
-                step.Report(L.T("ai.llama.variant", ("variant", variant)) + (cuda != null ? $" (CUDA {cuda})" : ""));
+                // The PR builds exist for CUDA only (the patch is in the CUDA backend).
+                if (Source(settings) == "pr" && variant != "cuda") throw new EmberException("llamaPrCudaOnly", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)));
+                step.Report(L.T("ai.llama.variant", ("variant", variant)) + (cuda != null ? $" (CUDA {cuda})" : "")
+                            + (Source(settings) == "pr" ? " · " + L.T("ai.llama.sources.pr", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture))) : ""));
             }),
             new(L.T("ai.llama.steps.release"), async (step, ct) =>
             {
@@ -291,10 +356,11 @@ public static class LlamaCpp
                 var (client, route) = await Net.SmartClientAsync(eff, TimeSpan.FromMinutes(30));
                 http = client;
                 // The "latest" release of llama.cpp can be one without binaries; the builds (b12110 …) are pre-releases.
-                release = await Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct)
-                          ?? throw new EmberException("llamaNoAsset", ("variant", variant));
+                release = await FindAsync(http, Source(settings), variant, cuda, ct)
+                          ?? throw (Source(settings) == "pr" ? new EmberException("llamaNoPrBuild", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)))
+                                                              : new EmberException("llamaNoAsset", ("variant", variant)));
                 assets = TryPickAssets(release.AssetUrls, variant, cuda)!.Value;
-                targetDir = Path.Combine(Paths.LlamaDir, $"{release.Tag}-{variant}");
+                targetDir = Path.Combine(Paths.LlamaDir, $"{InstallTag(release)}-{variant}");
                 step.Report($"{release.Tag}: {Net.FileName(assets.Zip)}{(assets.Cudart != null ? " + " + Net.FileName(assets.Cudart) : "")} ({route})");
             }),
             new(L.T("ai.llama.steps.download"), async (step, ct) =>
@@ -353,8 +419,12 @@ public static class LlamaCpp
             }),
             new(L.T("ai.llama.steps.cleanup"), (step, ct) =>
             {
-                // keep the two newest builds (rollback), delete older ones
-                var old = Installed(settings).Where(i => i.Tag != "custom").Skip(2).ToList();
+                // keep the two newest builds of each source (rollback), delete older ones
+                var old = Installed(settings).Where(i => i.Tag != "custom")
+                    .GroupBy(i => IsPrBuild(i.Tag))
+                    .SelectMany(g => g.OrderByDescending(i => i.Tag, StringComparer.OrdinalIgnoreCase).Skip(2))
+                    .Where(i => !i.Current)
+                    .ToList();
                 foreach (var i in old)
                 {
                     try { Directory.Delete(i.Path, recursive: true); } catch (Exception ex) { Log.Warn(ex.Message); }
@@ -376,14 +446,20 @@ public static class LlamaCpp
     {
         var args = new List<string>
         {
+            // A split model (…-00001-of-00002.gguf) starts from its first file; llama.cpp finds the others next to it.
             "-m", model.Path,
             "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture),
             "--alias", model.Alias,
-            "-ngl", "99", "-fa", "on",
+        };
+        // Fit profiles leave the placement to llama.cpp (--fit only works while -ngl is not set).
+        if (!profile.Fit) args.AddRange(new[] { "-ngl", "99" });
+        args.AddRange(new[]
+        {
+            "-fa", "on",
             "-c", profile.Context.ToString(CultureInfo.InvariantCulture),
             "-ctk", profile.KvCache, "-ctv", profile.KvCache,
             "--jinja", "--parallel", "1",
-        };
+        });
         // The vision projector: the model also reads images (screenshots, diagrams).
         if (model.MmprojPresent && model.MmprojPath != null) args.AddRange(new[] { "--mmproj", model.MmprojPath });
         args.AddRange(model.Args);
@@ -440,7 +516,7 @@ public static class LlamaCpp
         var current = Current(s);
         if (!File.Exists(model.Path)) throw new EmberException("modelMissing", ("path", model.Path));
         if (current.Variant == "cuda" && !HasCudaRuntime(current.Path)) throw new EmberException("llamaNoCudaRuntime", ("path", current.Path));
-        var profile = Profile(s.LlamaProfile);
+        var profile = Profile(s, model);
         var psi = new ProcessStartInfo(Path.Combine(current.Path, "llama-server.exe"))
         {
             UseShellExecute = false,
@@ -455,6 +531,7 @@ public static class LlamaCpp
         _offloaded = _lastError = _device = null;
         _loaded = false;
         _promptTps = _genTps = null;
+        _weights = new Weights();
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
         void OnLine(string? line)
         {
@@ -464,6 +541,7 @@ public static class LlamaCpp
             if (Device(line) is { } device) _device ??= device;
             if (line.Contains("model loaded", StringComparison.OrdinalIgnoreCase) || line.Contains("listening on", StringComparison.OrdinalIgnoreCase)) _loaded = true;
             if (Speed(line) is { } speed) { if (speed.Prompt) _promptTps = speed.Tps; else _genTps = speed.Tps; }
+            _weights.Add(line);
             if (IsError(line)) _lastError = line.Trim();
         }
         p.OutputDataReceived += (_, e) => OnLine(e.Data);
@@ -529,6 +607,31 @@ public static class LlamaCpp
         return (m.Groups[1].Value.StartsWith("prompt", StringComparison.OrdinalIgnoreCase), Math.Round(tps, 1));
     }
 
+    /// <summary>
+    /// "load_tensors:        CUDA0 model buffer size = 17890.12 MiB" → ("CUDA0", 17890.12). One line per
+    /// buffer; a split model or a lazily read table can give several lines for the same device.
+    /// </summary>
+    internal static (string Buffer, double Mib)? WeightBuffer(string line)
+    {
+        var m = Regex.Match(line, @"\b([\w.]+)\s+model buffer size\s*=\s*([\d.]+)\s*MiB", RegexOptions.IgnoreCase);
+        if (!m.Success || !double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var mib)) return null;
+        return (m.Groups[1].Value, mib);
+    }
+
+    /// <summary>Where the weights went: graphics memory (CUDA0, Vulkan0, …) or system memory (CPU, CPU_Mapped, CUDA_Host).</summary>
+    internal sealed class Weights
+    {
+        public double? Gpu { get; private set; }
+        public double? Host { get; private set; }
+
+        public void Add(string line)
+        {
+            if (WeightBuffer(line) is not { } b) return;
+            if (Regex.IsMatch(b.Buffer, @"^(CUDA|Vulkan|ROCm|SYCL)\d+$", RegexOptions.IgnoreCase)) Gpu = Math.Round((Gpu ?? 0) + b.Mib, 1);
+            else Host = Math.Round((Host ?? 0) + b.Mib, 1);
+        }
+    }
+
     public static void StopServer()
     {
         var p = _server;
@@ -559,9 +662,14 @@ public static class LlamaCpp
 /// <param name="Mine">Added on this PC (can be removed from the list); team models cannot.</param>
 /// <param name="MmprojPath">Where the vision projector is (or would be); null: the model reads text only.</param>
 /// <param name="MmprojPresent">The projector file is there, so llama-server starts with --mmproj and the model sees images.</param>
+/// <param name="PartPaths">The other files of a split model (…-00002-of-00002.gguf), next to Path.</param>
+/// <param name="Profiles">The model's own context profiles (same ids as the built-in ones); null: the built-in ones.</param>
+/// <param name="DefaultProfile">The profile it starts with until one is picked.</param>
 public sealed record ModelState(string Id, string Name, string Url, string? Note, bool Downloaded, long? Size, string Path,
                                 bool Local, bool Mine, string Alias, bool Mtp, IReadOnlyList<string> Args,
-                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null);
+                                string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null,
+                                IReadOnlyList<string>? PartPaths = null, IReadOnlyList<LlamaProfile>? Profiles = null,
+                                string? DefaultProfile = null);
 
 public static class Models
 {
@@ -581,12 +689,50 @@ public static class Models
         Mmproj = "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf",
     };
 
+    const string Qwen4Repo = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/";
+
+    /// <summary>
+    /// Qwen4-35B-A3B (MoE: 35B parameters, 3B active per token) as Unsloth's UD-IQ4_XS, which Unsloth
+    /// recommends for 24 GB GPUs. Two files: the model (~20.5 GB, on the GPU) and the n-gram table
+    /// ("engram", ~11.5 GB), which llama.cpp keeps on the CPU side and, with --lazy-mode on, reads from
+    /// the SSD on demand instead of holding it in RAM. The MTP head is built in. Sampling as Qwen
+    /// recommends for thinking mode. The vision projector stays in system memory (--no-mmproj-offload),
+    /// so it takes no VRAM from the context. SHA-256 from the Hugging Face LFS pointers.
+    /// </summary>
+    public static readonly ModelEntry Qwen4 = new()
+    {
+        Id = "qwen4-35b-a3b",
+        Name = "Qwen4-35B-A3B (UD-IQ4_XS, MoE)",
+        Url = Qwen4Repo + "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+        Sha256 = "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c",
+        Parts = new()
+        {
+            new ModelPart
+            {
+                Url = Qwen4Repo + "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                Sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+            },
+        },
+        Note = "≈ 32 GB · 24 GB VRAM + 32 GB RAM",
+        Alias = "qwen4-35b-a3b",
+        Mtp = true,
+        Args = new()
+        {
+            "--load-mode", "mmap", "--lazy-mode", "on", "--no-mmproj-offload",
+            "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
+        },
+        Mmproj = Qwen4Repo + "mmproj-F16.gguf",
+        Profiles = LlamaCpp.MoeProfiles.ToList(),
+        DefaultProfile = "standard",
+    };
+
     public static string Dir(UserSettings s) => string.IsNullOrWhiteSpace(s.ModelsDir) ? Paths.DefaultModelsDir : s.ModelsDir;
 
     /// <summary>Team models first, then the ones added on this PC, then the built-in one (the same id wins in that order).</summary>
     public static List<(ModelEntry Entry, bool Mine)> All(UserSettings s, TeamConfig team) =>
         new List<ModelEntry>().Select(m => (m, false))
             .Concat(s.Models.Select(m => (m, true)))
+            .Append((Qwen4, false))
             .Append((Qwen, false))
             .Where(x => !string.IsNullOrWhiteSpace(x.Item1.Url) || !string.IsNullOrWhiteSpace(x.Item1.Path))
             .Select(x =>
@@ -603,23 +749,35 @@ public static class Models
             var m = x.Entry;
             bool local = !string.IsNullOrWhiteSpace(m.Path);
             var path = local ? Environment.ExpandEnvironmentVariables(m.Path!.Trim().Trim('"')) : System.IO.Path.Combine(Dir(s), Net.FileName(m.Url));
-            var exists = File.Exists(path);
             // The same file as a built-in model (picked on the PC, or listed in team.json without
             // settings): it gets that model's alias, MTP and arguments, so it runs as fast.
             var known = Known.FirstOrDefault(k => Net.FileName(k.Url).Equals(System.IO.Path.GetFileName(path), StringComparison.OrdinalIgnoreCase));
+            // A split model is there when all its files are; they lie next to the first one.
+            var parts = (m.Parts ?? known?.Parts ?? new List<ModelPart>())
+                .Where(p => !string.IsNullOrWhiteSpace(p.Url))
+                .Select(p => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path) ?? "", Net.FileName(p.Url)))
+                .ToList();
+            var files = parts.Prepend(path).ToList();
+            var exists = files.All(File.Exists);
             var name = !string.IsNullOrWhiteSpace(m.Name) ? m.Name : known?.Name ?? System.IO.Path.GetFileNameWithoutExtension(path);
             var alias = !string.IsNullOrWhiteSpace(m.Alias) ? m.Alias! : known?.Alias ?? System.IO.Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
             var (mmproj, mmprojUrl) = MmprojFor(m.Mmproj ?? known?.Mmproj, path);
-            return new ModelState(m.Id, name, m.Url, m.Note ?? known?.Note, exists, exists ? new FileInfo(path).Length : null, path,
+            var profiles = m.Profiles is { Count: > 0 } ? m.Profiles : known?.Profiles;
+            return new ModelState(m.Id, name, m.Url, m.Note ?? known?.Note, exists, exists ? files.Sum(f => new FileInfo(f).Length) : null, path,
                                   local, x.Mine, alias, m.Mtp ?? known?.Mtp ?? false, m.Args ?? known?.Args ?? new List<string>(),
-                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl);
+                                  mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl,
+                                  parts, profiles, m.DefaultProfile ?? known?.DefaultProfile);
         })
         // One entry per file: a local pick of the downloaded Qwen file is the same model.
         .GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(m => m.Local ? 1 : 0).First())
         .ToList();
 
-    static IEnumerable<ModelEntry> Known => new[] { Qwen };
+    static IEnumerable<ModelEntry> Known => new[] { Qwen4, Qwen };
+
+    /// <summary>The built-in model with the same first file, for its projector and parts when an entry names none.</summary>
+    static ModelEntry? KnownFor(ModelEntry model) =>
+        Known.FirstOrDefault(k => Net.FileName(k.Url).Equals(Net.FileName(model.Url), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The vision projector for a model: a path stays as it is; a URL lands next to the model as
@@ -662,8 +820,14 @@ public static class Models
 
     public static List<SetupStep> DownloadSteps(ModelEntry model, string dir, EffectiveSettings eff, ModelState? state = null)
     {
+        var known = KnownFor(model);
         var target = System.IO.Path.Combine(dir, Net.FileName(model.Url));
-        bool haveModel = File.Exists(target) && state is { Downloaded: true };
+        // The model file first, then the other files of a split model, each with its own checksum.
+        var files = new List<(string Url, string Path, string? Sha256)> { (model.Url, target, model.Sha256) };
+        files.AddRange((model.Parts ?? known?.Parts ?? new List<ModelPart>())
+            .Where(p => !string.IsNullOrWhiteSpace(p.Url))
+            .Select(p => (p.Url, System.IO.Path.Combine(dir, Net.FileName(p.Url)), p.Sha256)));
+        bool haveModel = files.All(f => File.Exists(f.Path)) && state is { Downloaded: true };
         return new List<SetupStep>
         {
             new(L.T("ai.models.steps.download"), async (step, ct) =>
@@ -676,29 +840,42 @@ public static class Models
                 var (http, route) = await Net.SmartClientAsync(eff, TimeSpan.FromHours(6));
                 using (http)
                 {
-                    step.SetProgress(0);
-                    var bytes = await Net.DownloadAsync(http, model.Url, target, (done, total) =>
+                    for (int i = 0; i < files.Count; i++)
                     {
-                        step.Report(total > 0 ? L.T("jobs.downloadProgress", ("done", Net.Mb(done)), ("total", Net.Mb(total.Value))) : Net.Mb(done), log: false);
-                        step.SetProgress(total > 0 ? 100.0 * done / total.Value : null);
-                    }, ct, resume: true);
-                    step.Report(L.T("jobs.downloaded", ("size", Net.Mb(bytes)), ("path", target)) + $" ({route})");
+                        var (url, path, _) = files[i];
+                        var prefix = files.Count > 1 ? L.T("ai.models.part", ("n", i + 1), ("count", files.Count)) + ": " : "";
+                        if (File.Exists(path))
+                        {
+                            step.Report(prefix + L.T("ai.models.alreadyThere", ("path", path)));
+                            continue;
+                        }
+                        step.SetProgress(0);
+                        var bytes = await Net.DownloadAsync(http, url, path, (done, total) =>
+                        {
+                            step.Report(prefix + (total > 0 ? L.T("jobs.downloadProgress", ("done", Net.Mb(done)), ("total", Net.Mb(total.Value))) : Net.Mb(done)), log: false);
+                            step.SetProgress(total > 0 ? 100.0 * done / total.Value : null);
+                        }, ct, resume: true);
+                        step.Report(prefix + L.T("jobs.downloaded", ("size", Net.Mb(bytes)), ("path", path)) + $" ({route})");
+                    }
                 }
             }),
             new(L.T("ai.models.steps.verify"), async (step, ct) =>
             {
                 step.SetProgress(null);
-                var actual = await Net.Sha256Async(target, ct);
-                if (!actual.Equals(model.Sha256!.Trim(), StringComparison.OrdinalIgnoreCase))
+                foreach (var (_, path, sha) in files.Where(f => !string.IsNullOrWhiteSpace(f.Sha256)))
                 {
-                    File.Delete(target);
-                    throw new EmberException("shaMismatch", ("expected", model.Sha256), ("actual", actual));
+                    var actual = await Net.Sha256Async(path, ct);
+                    if (!actual.Equals(sha!.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(path);
+                        throw new EmberException("shaMismatch", ("expected", sha), ("actual", actual));
+                    }
+                    step.Report(L.T("jobs.shaOk", ("hash", actual[..16] + "…")) + (files.Count > 1 ? $" · {System.IO.Path.GetFileName(path)}" : ""));
                 }
-                step.Report(L.T("jobs.shaOk", ("hash", actual[..16] + "…")));
-            }, () => string.IsNullOrWhiteSpace(model.Sha256) || haveModel ? L.T("ai.models.noSha") : null),
+            }, () => haveModel || !files.Any(f => !string.IsNullOrWhiteSpace(f.Sha256)) ? L.T("ai.models.noSha") : null),
             new(L.T("ai.models.steps.mmproj"), async (step, ct) =>
             {
-                var (path, url) = MmprojFor(model.Mmproj ?? (Net.FileName(Qwen.Url).Equals(Net.FileName(model.Url), StringComparison.OrdinalIgnoreCase) ? Qwen.Mmproj : null), target);
+                var (path, url) = MmprojFor(model.Mmproj ?? known?.Mmproj, target);
                 if (url == null || path == null) { step.Report(L.T("ai.models.noMmproj")); return; }
                 if (File.Exists(path)) { step.Report(L.T("ai.models.alreadyThere", ("path", path))); return; }
                 var (http, route) = await Net.SmartClientAsync(eff, TimeSpan.FromHours(1));

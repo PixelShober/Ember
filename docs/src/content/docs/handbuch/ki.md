@@ -58,6 +58,17 @@ Vor jedem Start fragt Ember `llama-server --list-devices` ab. Hat der Rechner ei
 
 Du kannst die Variante auch fest einstellen. Jede Version landet in einem eigenen Ordner unter `C:\Ember\llama.cpp`. Die zwei neuesten bleiben liegen, zwischen ihnen schaltest du mit „Verwenden“ um.
 
+### Quelle: offiziell oder mit PR #33682
+
+Neben der Variante wählst du die Quelle:
+
+- **offiziell (ggml-org)**: die Releases von llama.cpp, wie oben beschrieben.
+- **mit PR #33682**: das offizielle Windows-Release desselben Builds, nur mit einem anderen CUDA-Backend (`ggml-cuda.dll`). Das stammt aus dem noch offenen Pull Request [ggml-org/llama.cpp#33682](https://github.com/ggml-org/llama.cpp/pull/33682). Er macht das Schreiben mit einem **q8_0-KV-Cache** bei langem Kontext deutlich schneller, laut PR bei rund 131K Kontext etwa 64 → 98 Token/s auf Ada/Ampere. Davon profitiert Qwen4, das Ember immer mit q8_0 startet. Bei kurzem Kontext merkst du kaum etwas, das Einlesen des Prompts beschleunigt der PR nicht.
+
+Die PR-Builds baut der Workflow `llama.cpp mit PR #33682` in Embers GitHub Actions jeden Tag: Er nimmt das neueste offizielle Windows-Release mit CUDA 13.5, baut `ggml-cuda.dll` aus demselben Stand plus PR-Patch, mit denselben Einstellungen wie llama.cpp selbst, und veröffentlicht beides als Vorab-Release `llama-b…-pr33682` in Embers Repository. Ember installiert es in einen eigenen Ordner, etwa `C:\Ember\llama.cpp\b13041+pr33682-cuda`, und zeigt es mit dem Zeichen „PR #33682“. Es gibt sie nur für CUDA.
+
+Builds beider Quellen bleiben nebeneinander liegen, je die zwei neuesten. Mit „Verwenden“ schaltest du zwischen offiziell und PR um, gleichzeitig laufen lassen geht nicht: Zwei Server mit je rund 20 GB Modell passen nicht in 24 GB VRAM. Wird der PR gemergt, baut der Workflow nichts mehr. Dann steckt die Änderung im offiziellen Build, und du stellst die Quelle zurück auf „offiziell“.
+
 Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“), wenn die aktive Version die neueste für diesen Rechner ist, **orange** („Update auf b…“), wenn es eine neuere gibt. Welche die neueste ist, fragt Ember höchstens einmal pro Stunde bei GitHub nach, passend zu Variante und CUDA-Version. Ohne Netz bleibt der Knopf beim normalen „Neueste Version installieren“.
 
 ## Modelle
@@ -65,6 +76,15 @@ Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“),
 Eingebaut ist das Modell aus der Anleitung für 24 GB VRAM: **Qwen3.8-27B** als `Qwen3.8-27B-UD-Q4_K_XL.gguf` von Unsloth (etwa 17,6 GB). Es bringt Tool-Call-Parser für MCP mit und einen MTP-Kopf, der das Generieren beschleunigt.
 
 Zum Modell gehört das Bild-Modell `mmproj-F16.gguf` (Vision-Projektor). Ember lädt es mit und legt es als `Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf` daneben. llama-server startet dann mit `--mmproj`, und das Modell liest auch Screenshots und Bilder. Fehlt es bei einem schon geladenen Modell, holt „Bild-Modell laden“ es nach. Bei einer Datei vom PC nimmt Ember eine `mmproj*.gguf` aus demselben Ordner.
+
+Daneben ist **Qwen4-35B-A3B** eingebaut, ein Mixture-of-Experts-Modell: 35B Parameter, davon rund 3B aktiv pro Token. Ember nimmt Unsloths `UD-IQ4_XS`, das Unsloth für 24-GB-Karten empfiehlt. Es besteht aus zwei Dateien, zusammen etwa 32 GB:
+
+| Datei | Größe | liegt |
+|---|---|---|
+| `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | 20,5 GB | im VRAM (bei großem Kontext teils im RAM, siehe unten) |
+| `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` | 11,5 GB | N-Gramm-Tabelle („Engram“), bleibt auf der CPU-Seite, llama.cpp liest sie bei Bedarf von der SSD |
+
+Ember lädt beide nacheinander, prüft beide gegen die SHA-256 von Hugging Face und zählt das Modell erst als geladen, wenn beide da sind. Das Löschen nimmt beide. Gestartet wird mit der ersten Datei, die zweite findet llama.cpp daneben. Den MTP-Kopf hat das Modell eingebaut. Das Bild-Modell (`mmproj-F16.gguf`, 0,9 GB) läuft bei Qwen4 auf der CPU (`--no-mmproj-offload`), damit es dem Kontext keinen VRAM wegnimmt. Bilder lesen dauert dadurch etwas länger.
 
 Ein Modell kommt auf zwei Wegen in die Liste:
 
@@ -75,7 +95,9 @@ Die Team-Konfiguration kann Modelle vorgeben, mit Download-Adresse oder mit Pfad
 
 ## llama-server
 
-Du wählst Modell, Kontext-Profil und Port, der Rest folgt der Anleitung. Voreingestellt ist **lang**:
+Du wählst Modell, Kontext-Profil und Port, der Rest folgt der Anleitung. Die Profile heißen bei jedem Modell gleich, ihre Größen hängen vom Modell ab.
+
+**Qwen3.8-27B** (voreingestellt: lang):
 
 | Profil | Kontext | KV-Cache | MTP |
 |---|---|---|---|
@@ -83,13 +105,26 @@ Du wählst Modell, Kontext-Profil und Port, der Rest folgt der Anleitung. Vorein
 | lang | 160K (163.840 Token) | q4_0 | an |
 | max | 256K (262.144 Token) | q4_0 | aus |
 
-Jedes Profil startet mit `-ngl 99` (alle Schichten auf die GPU), `-fa on`, `--jinja` und `--parallel 1`, dazu den KV-Cache des Profils (`-ctk`, `-ctv`). Was das Modell selbst braucht, hängt Ember an. Bei Qwen3.8 sind das die Sampling-Werte (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0`), `reasoning_effort` medium und, wo das Profil es erlaubt, MTP (`--spec-type draft-mtp --spec-draft-n-max 2`). Unter „Weitere Argumente“ kommt dazu, was du sonst noch willst. Es steht am Ende und gewinnt deshalb.
+**Qwen4-35B-A3B** (voreingestellt: standard):
+
+| Profil | Kontext | KV-Cache | MTP | Speicher |
+|---|---|---|---|---|
+| standard | 128K (131.072 Token) | q8_0 | an | Cache etwa 1,7 bis 2,1 GB, Gewichte im VRAM |
+| lang | 192K (196.608 Token) | q8_0 | an | Cache etwa 2,5 bis 3,1 GB, einige Experten wandern in den RAM |
+| max | 256K (262.144 Token) | q8_0 | aus | Cache etwa 3,3 bis 4,2 GB, mehr Experten im RAM |
+
+Qwen4 braucht pro Token wenig Cache: Nur 10 der 40 Schichten haben volle Attention, mit je zwei KV-Köpfen. Bei q8_0 sind das etwa 10,6 KiB pro Token, dazu ein kleiner Indexer- und MTP-Anteil. Die Werte in der Tabelle sind gerechnet, nicht gemessen: Was wirklich passt, zeigt die Prüfung nach dem Start. Ember nimmt bei Qwen4 immer q8_0. Die Qualität bleibt praktisch wie bei f16, und genau diesen Cache beschleunigt PR #33682. Mit 128K bleiben nach 100K Eingabe noch rund 28K für Denken und Antwort.
+
+Qwen3.8 startet in jedem Profil mit `-ngl 99` (alle Schichten auf die GPU). Bei Qwen4 lässt Ember `-ngl` weg. Dann verteilt llama.cpp die Gewichte selbst (`--fit`, in llama.cpp voreingestellt): Es hält 1 GB VRAM frei und legt, wenn der Kontext nicht mehr daneben passt, die Experten einzelner Schichten in den RAM. Das kostet etwas Tempo, ist aber kontrolliert. Ohne `--fit` würde der Treiber stattdessen unbemerkt in den gemeinsamen GPU-Speicher von Windows auslagern, und das wäre viel langsamer. Bei 32 GB RAM ist dafür Platz, weil die N-Gramm-Tabelle dank `--load-mode mmap --lazy-mode on` von der SSD gelesen wird und nicht dauerhaft im RAM liegt. Wie viel wo liegt, zeigt die Prüfung unter „Gewichte“.
+
+Dazu kommen in jedem Profil `-fa on`, `--jinja` und `--parallel 1` sowie der KV-Cache des Profils (`-ctk`, `-ctv`). Was das Modell selbst braucht, hängt Ember an. Bei Qwen3.8 sind das die Sampling-Werte (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0`), `reasoning_effort` medium und, wo das Profil es erlaubt, MTP (`--spec-type draft-mtp --spec-draft-n-max 2`). Bei Qwen4 dieselben Sampling-Werte (Denk-Modus), dazu `--load-mode mmap --lazy-mode on` und `--no-mmproj-offload`. Unter „Weitere Argumente“ kommt dazu, was du sonst noch willst. Es steht am Ende und gewinnt deshalb.
 
 Der Server lauscht nur auf `127.0.0.1`. Sobald das Modell geladen ist, zeigt Ember die Prüfung aus der Anleitung:
 
 Unter „Letzte Fehlermeldung“ zeigt Ember nur Fehler. Warnungen wie `common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort` bleiben im Log: llama.cpp passt die Schichten nur selbst an, wenn niemand `-ngl` vorgibt, und Ember gibt `-ngl 99` vor. Der Server läuft trotzdem normal.
 
 - **Grafikkarte**: welche GPU llama-server nutzt. Ember liest das aus dem Log und fragt zusätzlich `nvidia-smi`, ob `llama-server.exe` auf der NVIDIA rechnet. Neuere llama.cpp-Versionen schreiben die Gerätezeilen nicht mehr zuverlässig ins Log, `nvidia-smi` ist deshalb die eigentliche Antwort. Rechnet ein CUDA-Build trotzdem auf der CPU, oft weil die CUDA-Laufzeit fehlt, warnt Ember. Einen CUDA-Build ohne `cudart64_*.dll` und `cublas64_*.dll` startet Ember gar nicht erst. Er steht in der Liste mit dem Hinweis „unvollständig“ und dem Knopf „Neu installieren“. Ist „Server starten“ aus, steht der Grund daneben: kein llama.cpp, ein unvollständiger Build oder noch kein Modell.
+- **Gewichte**: wie viel des Modells im VRAM liegt und wie viel im RAM, aus den Zeilen `… model buffer size` im Log. Bei Qwen4 sind im RAM-Wert immer die rund 11 GB der N-Gramm-Tabelle enthalten. Wächst er in einem größeren Profil, sind das Experten, die llama.cpp aus dem VRAM genommen hat.
 - **Schichten auf der GPU**: steht im Log „offloaded X/Y layers to GPU“, zeigt Ember das an. Sind es nicht alle, rechnet ein Teil auf der CPU.
 - **Tempo**: Token pro Sekunde beim Lesen des Prompts und beim Schreiben der Antwort, aus der letzten Anfrage.
 - **Freier VRAM**: Mindestens 0,5 bis 1 GB sollten frei bleiben. Sonst ein kleineres Profil nehmen.

@@ -102,6 +102,8 @@
     "jobRunning": "\"{title}\" is already running.",
     "jobUnknown": "This action no longer exists.",
     "llamaNoAsset": "The latest llama.cpp releases have no Windows variant “{variant}”.",
+    "llamaPrCudaOnly": "Builds with PR #{pr} exist for CUDA (NVIDIA) only. Set the build to “automatic” or “CUDA”, or choose the official source.",
+    "llamaNoPrBuild": "There is no build with PR #{pr} for this machine yet. If the PR has been merged meanwhile, the change is in the official build: choose the “official” source.",
     "llamaNoServer": "llama-server.exe is missing from the downloaded archive.",
     "llamaNotInstalled": "llama.cpp is not installed yet.",
     "mailNoRecipient": "The team configuration has no service center address (serviceCenter.email).",
@@ -769,6 +771,13 @@
         "vulkan": "Vulkan (other GPUs)",
         "cpu": "CPU only"
       },
+      "source": "Source",
+      "sources": {
+        "official": "official (ggml-org)",
+        "pr": "with PR #{pr}"
+      },
+      "sourceHint": "“with PR #{pr}” is the official Windows release with a CUDA backend from the open pull request ggml-org/llama.cpp#{pr}: faster generation with a q8_0 KV cache at long context (Qwen4). Ember’s GitHub Actions build it daily, CUDA only. Builds from both sources stay side by side, “Use” switches.",
+      "prBadge": "PR #{pr}",
       "jobs": {
         "install": "Install llama.cpp"
       },
@@ -825,7 +834,8 @@
       "noMmproj": "This model has no vision projector (mmproj).",
       "vision": "reads images",
       "visionMissing": "vision projector missing",
-      "downloadMmproj": "Download vision projector"
+      "downloadMmproj": "Download vision projector",
+      "part": "Part {n}/{count}"
     },
     "server": {
       "title": "llama-server",
@@ -839,18 +849,23 @@
       "started": "llama-server started: {model} on port {port}, profile {profile} ({context} tokens of context)",
       "openUi": "Open web UI",
       "profile": "Context",
-      "profiles": {
-        "standard": "standard – 96K context, KV q8_0, MTP on",
-        "lang": "long – 160K context, KV q4_0, MTP on",
-        "max": "max – 256K context, KV q4_0, MTP off"
+      "profileNames": {
+        "standard": "standard",
+        "lang": "long",
+        "max": "max"
       },
-      "profileHint": "The weights stay fully in VRAM in every profile (-ngl 99). Start with “standard”, take “long” for more context.",
+      "profileOption": "{name} – {context} context, KV {kv}, MTP {mtp}",
+      "mtpOn": "on",
+      "mtpOff": "off",
+      "profileHint": "The sizes depend on the model. Qwen3.8 stays fully in VRAM in every profile (-ngl 99). For Qwen4 (MoE) llama.cpp places the weights itself (--fit): it keeps 1 GB of VRAM free and moves some experts to RAM at large contexts. Start with “standard”.",
       "check": "Check",
       "offloaded": "{layers} layers on the GPU",
       "offloadedPartial": "Only {layers} layers on the GPU. The rest runs on the CPU, which costs a lot of speed. Pick a smaller profile or move other programs off the NVIDIA card.",
       "offloadedPending": "Loading the model …",
       "vramFree": "{free} MB VRAM free",
       "vramLow": "Only {free} MB VRAM left. At least 0.5 to 1 GB should stay free, otherwise lower the context.",
+      "weights": "Weights: {gpu} GB VRAM · {host} GB RAM",
+      "weightsHint": "RAM: what llama.cpp did not put on the GPU. For Qwen4 this always includes the n-gram table (≈ 11 GB), which llama.cpp reads from the SSD on demand. If the value grows in a larger profile, experts moved there, which costs some speed.",
       "lastError": "Last error: {line}",
       "generation": "{tps} tokens/s answer",
       "prompt": "{tps} tokens/s prompt",
