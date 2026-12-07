@@ -128,6 +128,60 @@ public class ModuleTests
     }
 
     [Fact]
+    public void Wol_writes_keywords_the_driver_only_keeps_in_the_registry()
+    {
+        // Realtek USB keeps S5WakeOnLan without an advanced-property entry: Set-NetAdapterAdvancedProperty
+        // finds nothing, Ember then writes the adapter's registry key.
+        var apply = WolTarget.ApplyScript();
+        Assert.Contains("function Set-HiddenKeyword", apply);
+        Assert.Contains("NetCfgInstanceId -eq $adapter.InterfaceGuid", apply);
+        Assert.Contains("Set-HiddenKeyword $a $k $targets[$k]", apply);
+
+        // Reset: such a keyword has no driver default, it goes back to the value before Ember.
+        var backup = new WolLocalState(new[]
+        {
+            new WolAdapter("Ethernet 3", "Realtek USB GbE", "00-11-22-33-44-55", "Up", false, false, new[]
+            {
+                new WolProp("S5WakeOnLan", "S5WakeOnLan", "0", null, "1", true, false),
+                new WolProp("*WakeOnPattern", "Muster", null, null, "1", false, false),
+            }),
+            new WolAdapter("O'Brien", "Intel", "", "Up", true, true, new[] { new WolProp("EnablePME", "PME", "1", "An", "1", true, true) }),
+        }, 1, false, false, true);
+        Assert.Equal("@{'Ethernet 3|S5WakeOnLan' = '0'; 'O''Brien|EnablePME' = '1'}", WolTarget.BackupValues(backup));
+        Assert.Equal("@{}", WolTarget.BackupValues(null));
+        var reset = WolTarget.ResetScript(backup);
+        Assert.Contains("$before = @{'Ethernet 3|S5WakeOnLan' = '0';", reset);
+        Assert.Contains("Set-HiddenKeyword $a $k $old", reset);
+
+        // On Windows (CI) PowerShell's own parser checks both scripts.
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var script in new[] { apply, reset })
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"ember-wol-{Guid.NewGuid():N}.ps1");
+            File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+                {
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                };
+                foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command",
+                    $"$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{file}', [ref]$null, [ref]$e); $e | ForEach-Object {{ $_.Message }}; exit @($e).Count" })
+                    psi.ArgumentList.Add(arg);
+                using var ps = System.Diagnostics.Process.Start(psi)!;
+                var output = ps.StandardOutput.ReadToEnd();
+                ps.WaitForExit();
+                Assert.True(ps.ExitCode == 0, output);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
+    }
+
+    [Fact]
     public void Llama_takes_the_newest_cuda_build_within_the_drivers_major_version()
     {
         var assets = new[]
