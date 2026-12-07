@@ -1,0 +1,275 @@
+name: llama.cpp mit PR #33682
+
+# Baut llama.cpp für Windows (CUDA 13.5, x64) mit dem offenen Pull Request
+# ggml-org/llama.cpp#33682 (schneller Sparse-Decode für einen q8_0-KV-Cache, z. B. bei Qwen4).
+#
+# Der PR ändert nur das CUDA-Backend. Deshalb nimmt der Workflow das offizielle Windows-Release
+# eines llama.cpp-Builds (llama-server, Web-UI, CPU-Backends bleiben genau die offiziellen) und
+# tauscht nur ggml-cuda.dll gegen eine, die aus demselben Stand plus PR-Patch gebaut ist –
+# mit denselben CMake-Optionen wie llama.cpp selbst.
+#
+# Das Ergebnis ist ein Vorab-Release "llama-<build>-pr33682" in diesem Repository. Ember findet es,
+# wenn unter KI → llama.cpp die Quelle "mit PR #33682" gewählt ist. Es wird nie "latest", Embers
+# eigener Updater sieht es also nicht.
+#
+# Ist der PR gemergt (oder geschlossen), baut der Workflow nichts mehr: dann steckt die Änderung im
+# offiziellen Build bzw. gibt es sie nicht. Lässt sich der Patch nicht mehr anwenden, schlägt der
+# Lauf fehl, und die letzten Builds bleiben stehen.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'llama.cpp-Build (z. B. b13041) – leer = neuester mit Windows-CUDA-Build'
+        required: false
+      force:
+        description: 'Auch bauen, wenn es das Release schon gibt'
+        type: boolean
+        default: false
+  # Nach dem Merge, wenn sich dieser Workflow geändert hat: gleich einen Build veröffentlichen.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/llama-pr.yml']
+  # Im Pull Request: bauen und als Artefakt ablegen, aber nichts veröffentlichen.
+  pull_request:
+    paths: ['.github/workflows/llama-pr.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: llama-pr
+  cancel-in-progress: false
+
+env:
+  PR_NUMBER: '33682'
+  UPSTREAM: ggml-org/llama.cpp
+  CUDA_VERSION: '13.5'
+  # Wie der llama.cpp-Standard für CUDA 13, ohne die Rechenzentrums-Architekturen (90, 103, 121):
+  # Turing/Ampere als PTX, RTX 30/A-Serie (86), RTX 40/Ada (89) und RTX 50/Blackwell (120a) nativ.
+  CUDA_ARCHS: '75-virtual;80-virtual;86-real;89-real;120a-real'
+  KEEP_RELEASES: '3'
+
+jobs:
+  build:
+    name: Windows CUDA mit PR
+    runs-on: windows-2022
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: PR-Status und llama.cpp-Build bestimmen
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$UPSTREAM/pulls/$PR_NUMBER")
+          state=$(jq -r .state <<<"$pr")
+          merged=$(jq -r '.merged_at // empty' <<<"$pr")
+          head_sha=$(jq -r .head.sha <<<"$pr")
+          echo "PR #$PR_NUMBER: state=$state merged=${merged:-nein} head=$head_sha"
+          if [ -n "$merged" ] || [ "$state" != "open" ]; then
+            {
+              echo "### PR #$PR_NUMBER ist nicht mehr offen"
+              echo ""
+              echo "Status: $state${merged:+, gemergt am $merged}. Es wird nichts gebaut."
+              echo "Ist er gemergt, steckt die Änderung in den offiziellen Builds: in Ember die Quelle \"offiziell\" wählen."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Newest llama.cpp release with the Windows CUDA zip and its runtime (or the one asked for).
+          zip_re="^llama-.*-bin-win-cuda-${CUDA_VERSION//./\\.}-x64\\.zip$"
+          cudart_name="cudart-llama-bin-win-cuda-${CUDA_VERSION}-x64.zip"
+          if [ -n "${INPUT_TAG:-}" ]; then tags="$INPUT_TAG"; else
+            tags=$(gh api "repos/$UPSTREAM/releases?per_page=15" --jq '.[] | select(.draft | not) | .tag_name')
+          fi
+          tag=""
+          for t in $tags; do
+            assets=$(gh api "repos/$UPSTREAM/releases/tags/$t" --jq '.assets[].name')
+            zip=$(grep -E "$zip_re" <<<"$assets" | head -n1 || true)
+            if [ -n "$zip" ] && grep -qx "$cudart_name" <<<"$assets"; then tag="$t"; break; fi
+          done
+          [ -n "$tag" ] || { echo "::error::Kein llama.cpp-Release mit $zip_re und $cudart_name gefunden."; exit 1; }
+
+          release="llama-$tag-pr$PR_NUMBER"
+          echo "llama.cpp $tag ($zip) → Release $release"
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${FORCE:-false}" != "true" ] \
+             && gh release view "$release" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $release gibt es schon." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "build=true"
+            echo "tag=$tag"
+            echo "zip=$zip"
+            echo "cudart=$cudart_name"
+            echo "release=$release"
+            echo "head_sha=$head_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: llama.cpp auschecken
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ steps.plan.outputs.tag }}
+          path: llama
+          fetch-depth: 0
+
+      - name: PR-Patch anwenden
+        if: steps.plan.outputs.build == 'true'
+        id: patch
+        working-directory: llama
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr"
+          [ "$(git rev-parse origin/pr)" = "$HEAD_SHA" ] || echo "::warning::PR-Kopf hat sich seit der Planung geändert."
+          base=$(git merge-base "$TAG" origin/pr)
+          # Only what the PR changes against the common base; parts that were merged upstream already
+          # in another form drop out of the diff.
+          git diff "$base" origin/pr > ../pr.diff
+          echo "Basis $base, PR-Kopf $(git rev-parse --short origin/pr)"
+          git diff --stat "$base" origin/pr
+          if git apply --check ../pr.diff 2>/dev/null; then
+            git apply ../pr.diff
+          elif git apply --reverse --check ../pr.diff 2>/dev/null; then
+            echo "::error::Der Patch steckt schon in $TAG. In Ember die Quelle \"offiziell\" verwenden."
+            exit 1
+          else
+            git apply --check ../pr.diff || true
+            echo "::error::Der Patch von PR #$PR_NUMBER lässt sich nicht auf $TAG anwenden. Die bisherigen Builds bleiben stehen."
+            exit 1
+          fi
+          git diff --stat
+          # Only the CUDA backend may change, otherwise swapping ggml-cuda.dll is not enough.
+          other=$(git diff --name-only | grep -v '^ggml/src/ggml-cuda/' || true)
+          if [ -n "$other" ]; then
+            echo "::error::Der PR ändert mehr als das CUDA-Backend: $other"
+            exit 1
+          fi
+          {
+            echo "base=$base"
+            echo "files=$(git diff --name-only | tr '\n' ' ')"
+            echo "patch_sha=$(sha256sum ../pr.diff | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: CUDA Toolkit installieren
+        if: steps.plan.outputs.build == 'true'
+        uses: ./llama/.github/actions/windows-setup-cuda
+        with:
+          cuda_version: ${{ env.CUDA_VERSION }}
+          cuda_arch: x64
+
+      - name: Ninja installieren
+        if: steps.plan.outputs.build == 'true'
+        run: choco install ninja
+
+      - name: ggml-cuda bauen
+        if: steps.plan.outputs.build == 'true'
+        working-directory: llama
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S . -B build -G "Ninja Multi-Config" ^
+            -DGGML_BACKEND_DL=ON ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_CPU=OFF ^
+            -DGGML_CUDA=ON ^
+            -DLLAMA_BUILD_BORINGSSL=ON ^
+            "-DCMAKE_CUDA_ARCHITECTURES=%CUDA_ARCHS%" || exit /b 1
+          set /A NINJA_JOBS=%NUMBER_OF_PROCESSORS%
+          cmake --build build --config Release -j %NINJA_JOBS% --target ggml-cuda || exit /b 1
+
+      - name: Offizielles Release holen und ggml-cuda.dll tauschen
+        if: steps.plan.outputs.build == 'true'
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          ZIP: ${{ steps.plan.outputs.zip }}
+          CUDART: ${{ steps.plan.outputs.cudart }}
+          RELEASE: ${{ steps.plan.outputs.release }}
+        run: |
+          set -euo pipefail
+          mkdir -p official out
+          gh release download "$TAG" -R "$UPSTREAM" -p "$ZIP" -p "$CUDART" -D official
+          # Check against the digests GitHub publishes for the upstream assets.
+          for f in "$ZIP" "$CUDART"; do
+            want=$(gh api "repos/$UPSTREAM/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$f\") | .digest // empty")
+            have="sha256:$(sha256sum "official/$f" | cut -d' ' -f1)"
+            if [ -n "$want" ] && [ "$want" != "$have" ]; then echo "::error::$f: Prüfsumme $have statt $want"; exit 1; fi
+          done
+          mkdir -p tree
+          7z x -y -otree "official/$ZIP" > /dev/null
+          dll=$(find tree -iname ggml-cuda.dll | head -n1)
+          [ -n "$dll" ] || { echo "::error::Keine ggml-cuda.dll in $ZIP"; exit 1; }
+          [ -n "$(find tree -iname llama-server.exe | head -n1)" ] || { echo "::error::Kein llama-server.exe in $ZIP"; exit 1; }
+          built=llama/build/bin/Release/ggml-cuda.dll
+          [ -f "$built" ] || { echo "::error::$built fehlt"; exit 1; }
+          echo "offiziell: $(stat -c %s "$dll") Byte, mit PR: $(stat -c %s "$built") Byte"
+          cp -f "$built" "$dll"
+          cat > tree/EMBER-PR$PR_NUMBER.txt <<EOF
+          llama.cpp $TAG (offizielles Windows-Release $ZIP) mit ggml-cuda.dll aus $TAG
+          plus Pull Request https://github.com/$UPSTREAM/pull/$PR_NUMBER
+          PR-Kopf: ${{ steps.plan.outputs.head_sha }}
+          Basis:   ${{ steps.patch.outputs.base }}
+          Dateien: ${{ steps.patch.outputs.files }}
+          Patch-SHA-256: ${{ steps.patch.outputs.patch_sha }}
+          CUDA $CUDA_VERSION, Architekturen $CUDA_ARCHS
+          Gebaut von ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EOF
+          name="llama-$TAG-pr$PR_NUMBER-bin-win-cuda-$CUDA_VERSION-x64.zip"
+          (cd tree && 7z a -tzip -mx=7 "../out/$name" . > /dev/null)
+          cp "official/$CUDART" out/
+          cp pr.diff "out/pr$PR_NUMBER.diff"
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: llama-${{ steps.plan.outputs.tag }}-pr${{ env.PR_NUMBER }}
+          path: out
+          retention-days: 7
+
+      - name: Vorab-Release veröffentlichen
+        if: steps.plan.outputs.build == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          RELEASE: ${{ steps.plan.outputs.release }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          llama.cpp **$TAG** für Windows (CUDA $CUDA_VERSION, x64) mit dem offenen Pull Request [ggml-org/llama.cpp#$PR_NUMBER](https://github.com/$UPSTREAM/pull/$PR_NUMBER): schneller Sparse-Decode für einen q8_0-KV-Cache.
+
+          Alles außer \`ggml-cuda.dll\` ist das offizielle Release [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG). \`ggml-cuda.dll\` ist aus demselben Stand plus PR-Patch gebaut (Architekturen \`$CUDA_ARCHS\`).
+
+          - PR-Kopf: \`${{ steps.plan.outputs.head_sha }}\`
+          - Geänderte Dateien: ${{ steps.patch.outputs.files }}
+          - Patch-SHA-256: \`${{ steps.patch.outputs.patch_sha }}\`
+
+          Ember holt diesen Build, wenn unter KI → llama.cpp die Quelle „mit PR #$PR_NUMBER“ gewählt ist.
+          EOF
+          gh release delete "$RELEASE" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$RELEASE" out/* -R "$GITHUB_REPOSITORY" \
+            --title "llama.cpp $TAG + PR #$PR_NUMBER (Windows CUDA)" --notes-file notes.md \
+            --prerelease --latest=false --target "$GITHUB_SHA"
+          # Keep the newest few, so Ember always has a rollback.
+          gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"^llama-.*-pr$PR_NUMBER\$\"))] | sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r old; do
+            [ -n "$old" ] && gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag && echo "gelöscht: $old"
+          done
+          echo "Veröffentlicht: $RELEASE" >> "$GITHUB_STEP_SUMMARY"
