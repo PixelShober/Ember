@@ -39,13 +39,43 @@
 
   // Newest llama.cpp build for this machine: green when it is the active one, orange when newer.
   let latest = $state<string | null>(null);
-  onMount(() => { void api<{ tag: string | null }>('ai.llama.latest').then((r) => (latest = r.tag)).catch(() => {}); });
+  function loadLatest() { void api<{ tag: string | null }>('ai.llama.latest').then((r) => (latest = r.tag)).catch(() => {}); }
+  onMount(loadLatest);
+  const prNumber = $derived(status?.llama.prNumber ?? 33682);
+  const isPr = (tag: string) => tag.endsWith(`+pr${prNumber}`);
+
+  /** Official builds or the ones with the llama.cpp PR: both stay installed, "Verwenden" switches. */
+  async function changeSource() {
+    await saveSettings();
+    latest = null;
+    forget('ai.');
+    loadLatest();
+  }
   const active = $derived(status?.llama.installed.find((l) => l.current && l.complete && l.tag !== 'custom') ?? null);
   const upToDate = $derived(!!latest && active?.tag === latest);
   const updateAvailable = $derived(!!latest && !!active && active.tag !== latest);
 
   /** Models the server can start: downloaded, or a local file that exists. */
   const ready = $derived(status?.models.filter((m) => m.downloaded) ?? []);
+
+  /** The chosen model's own profiles (Qwen4: 128K/192K/256K with q8_0), else the built-in ones. */
+  const modelProfiles = $derived(status?.models.find((m) => m.id === serverModel)?.profiles ?? status?.profiles ?? []);
+  function profileLabel(p: LlamaProfile) {
+    return t('ai.server.profileOption', {
+      name: t(`ai.server.profileNames.${p.id}`),
+      context: `${Math.round(p.context / 1024)}K`,
+      kv: p.kvCache,
+      mtp: t(p.mtp ? 'ai.server.mtpOn' : 'ai.server.mtpOff'),
+    }) + (p.fit ? t('ai.server.profileFit') : '');
+  }
+
+  /** Another model: until a profile was picked, it starts with its own default. */
+  async function chooseModel() {
+    const m = status?.models.find((x) => x.id === serverModel);
+    if (m?.defaultProfile && !settings?.llamaProfileChosen) profile = m.defaultProfile;
+    await choose();
+  }
+  const gb = (mb: number) => (mb / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
   // Reload the lists when a download or installation finishes.
   $effect(() => {
@@ -173,6 +203,9 @@
       {#if status}<span class="badge info">{t('ai.llama.recommended', { variant: t(`ai.llama.variants.${status.llama.recommendedVariant}`) })}</span>{/if}
       <span class="spacer"></span>
       {#if settings}
+        <select bind:value={settings.llamaSource} onchange={changeSource} class="variant" aria-label={t('ai.llama.source')} title={t('ai.llama.source')}>
+          {#each ['official', 'pr'] as v (v)}<option value={v}>{t(`ai.llama.sources.${v}`, { pr: prNumber })}</option>{/each}
+        </select>
         <select bind:value={settings.llamaVariant} onchange={() => saveSettings()} class="variant" aria-label={t('ai.llama.variant', { variant: '' })}>
           {#each ['auto', 'cuda', 'vulkan', 'cpu'] as v (v)}<option value={v}>{t(`ai.llama.variants.${v}`)}</option>{/each}
         </select>
@@ -187,12 +220,15 @@
       {/if}
     </div>
     {#if status?.llama.recommendedVariant === 'cuda'}<p class="small muted hint">{t('ai.llama.cudaHint')}</p>{/if}
+    {#if settings?.llamaSource === 'pr'}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: prNumber })}</p>{/if}
     {#if status?.llama.installed.length}
       <div class="table-scroll"><table class="table">
         <tbody>
           {#each status.llama.installed as l (l.path)}
             <tr>
-              <td><strong>{l.tag === 'custom' ? t('ai.llama.custom') : l.tag}</strong> <span class="muted">{l.variant === '?' ? '' : t(`ai.llama.variants.${l.variant}`)}</span>
+              <td><strong>{l.tag === 'custom' ? t('ai.llama.custom') : isPr(l.tag) ? l.tag.slice(0, l.tag.indexOf('+')) : l.tag}</strong>
+                {#if isPr(l.tag)}<span class="badge info">{t('ai.llama.prBadge', { pr: prNumber })}</span>{/if}
+                <span class="muted">{l.variant === '?' ? '' : t(`ai.llama.variants.${l.variant}`)}</span>
                 {#if !l.complete}<span class="badge warn" title={t('ai.llama.incompleteHint')}>{t('ai.llama.incomplete')}</span>{/if}</td>
               <td><code class="small">{l.path}</code></td>
               <td class="right">
@@ -266,13 +302,13 @@
     {#if settings && status}
       <div class="server">
         <label class="field"><span>{t('ai.server.model')}</span>
-          <select bind:value={serverModel} onchange={choose} disabled={status.llama.serverRunning}>
+          <select bind:value={serverModel} onchange={chooseModel} disabled={status.llama.serverRunning}>
             {#each ready as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
           </select>
         </label>
         <label class="field"><span>{t('ai.server.profile')}</span>
           <select bind:value={profile} onchange={choose} disabled={status.llama.serverRunning}>
-            {#each status.profiles as p (p.id)}<option value={p.id}>{t(`ai.server.profiles.${p.id}`)}</option>{/each}
+            {#each modelProfiles as p (p.id)}<option value={p.id}>{profileLabel(p)}</option>{/each}
           </select>
         </label>
         <label class="field narrow"><span>{t('ai.server.port')}</span><input type="number" bind:value={settings.llamaPort} onchange={() => saveSettings()} disabled={status.llama.serverRunning} /></label>
@@ -288,6 +324,7 @@
             {#if status.llama.device}<span class="badge ok"><Icon name="check" size={12} />{status.llama.device}</span>{/if}
             {#if status.llama.offloaded && !partial}<span class="badge ok">{t('ai.server.offloaded', { layers: status.llama.offloaded })}</span>{/if}
           {/if}
+          {#if status.llama.gpuWeightsMb != null}<span class="badge" title={t('ai.server.weightsHint')}>{t('ai.server.weights', { gpu: gb(status.llama.gpuWeightsMb), host: gb(status.llama.hostWeightsMb ?? 0) })}</span>{/if}
           {#if vramFree != null}<span class="badge {vramFree < 512 ? 'warn' : 'ok'}">{t('ai.server.vramFree', { free: vramFree.toLocaleString() })}</span>{/if}
           {#if status.llama.generationTps != null}<span class="badge info">{t('ai.server.generation', { tps: status.llama.generationTps.toLocaleString() })}</span>{/if}
           {#if status.llama.promptTps != null}<span class="badge">{t('ai.server.prompt', { tps: status.llama.promptTps.toLocaleString() })}</span>{/if}

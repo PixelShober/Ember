@@ -218,6 +218,8 @@ export interface ModelEntry {
   url: string;
   sha256?: string | null;
   note?: string | null;
+  /** More files of a split model; they land next to the first one. */
+  parts?: { url: string; sha256?: string | null }[] | null;
 }
 
 export interface UserSettings {
@@ -241,9 +243,13 @@ export interface UserSettings {
   autoUpdate: boolean;
   modelsDir: string;
   llamaVariant: string;
+  /** Where llama.cpp builds come from: the official releases or Ember's builds with the llama.cpp PR. */
+  llamaSource: 'official' | 'pr';
   llamaCurrent: string;
   llamaPort: number;
   llamaProfile: LlamaProfile['id'];
+  /** A profile was picked once; until then every model starts with its own default. */
+  llamaProfileChosen?: boolean;
   llamaArgs: string;
   models: ModelEntry[];
 }
@@ -538,6 +544,12 @@ export interface LlamaStatus {
   generationTps: number | null;
   /** Started without Ember (by Pi or the start script). */
   external?: boolean;
+  /** MiB of weights in VRAM and in system memory, from the server log ("… model buffer size"). */
+  gpuWeightsMb?: number | null;
+  hostWeightsMb?: number | null;
+  /** Where builds come from (settings.llamaSource) and the llama.cpp PR the "pr" builds carry. */
+  source?: 'official' | 'pr';
+  prNumber?: number;
 }
 
 /** llama-server without Ember: llama.json, start script and the Pi extension (LlamaLaunch). */
@@ -571,6 +583,12 @@ export interface ModelState {
   mmprojPath: string | null;
   mmprojPresent: boolean;
   mmprojUrl: string | null;
+  /** The other files of a split model. */
+  partPaths?: string[] | null;
+  /** The model's own context profiles (same ids); null: the built-in ones. */
+  profiles?: LlamaProfile[] | null;
+  /** The profile it starts with until one is picked. */
+  defaultProfile?: LlamaProfile['id'] | null;
 }
 
 export interface PiPackageState {
@@ -588,6 +606,8 @@ export interface LlamaProfile {
   context: number;
   kvCache: string;
   mtp: boolean;
+  /** llama.cpp places the weights itself (--fit) and moves MoE experts to RAM when VRAM runs short. */
+  fit?: boolean;
 }
 
 export interface PiState {
