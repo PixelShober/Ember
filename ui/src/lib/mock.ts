@@ -452,6 +452,7 @@ export function createMockBridge(): Bridge {
       return all.filter((h) => words.every((w) => (h.name + ' ' + (h.display ?? '') + ' ' + (h.detail ?? '')).toLowerCase().includes(w)));
     },
     'ai.llama.latest': () => ({ tag: user.llamaSource === 'pr' ? 'b12110+pr33682' : 'b12110' }),
+    'ai.llama.prState': () => ({ number: 33682, state: 'open', mergedAt: null, officialTag: null }),
     'ai.llama.install': () => { void simulate('llama', 'llama', t('ai.llama.jobs.install'), ['detect', 'release', 'download', 'extract', 'devices', 'cleanup'].map((k) => t(`ai.llama.steps.${k}`))); return null; },
     'ai.llama.select': () => null,
     'ai.server.start': (p) => {
