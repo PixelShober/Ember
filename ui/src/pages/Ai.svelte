@@ -43,6 +43,8 @@
   onMount(loadLatest);
   const prNumber = $derived(status?.llama.prNumber ?? 33682);
   const isPr = (tag: string) => tag.endsWith(`+pr${prNumber}`);
+  /** "b13041+pr33682" → "b13041 + PR #33682" for the buttons. */
+  const tagLabel = (tag: string | null) => (tag && isPr(tag) ? `${tag.slice(0, tag.indexOf('+'))} + PR #${prNumber}` : (tag ?? ''));
 
   /** Official builds or the ones with the llama.cpp PR: both stay installed, "Verwenden" switches. */
   async function changeSource() {
@@ -66,7 +68,7 @@
       context: `${Math.round(p.context / 1024)}K`,
       kv: p.kvCache,
       mtp: t(p.mtp ? 'ai.server.mtpOn' : 'ai.server.mtpOff'),
-    }) + (p.fit ? t('ai.server.profileFit') : '');
+    });
   }
 
   /** Another model: until a profile was picked, it starts with its own default. */
@@ -204,7 +206,7 @@
       <span class="spacer"></span>
       {#if settings}
         <select bind:value={settings.llamaSource} onchange={changeSource} class="variant" aria-label={t('ai.llama.source')} title={t('ai.llama.source')}>
-          {#each ['official', 'pr'] as v (v)}<option value={v}>{t(`ai.llama.sources.${v}`, { pr: prNumber })}</option>{/each}
+          {#each ['official', 'pr'] as v (v)}<option value={v}>{t(`ai.llama.sources.${v}`, { pr: String(prNumber) })}</option>{/each}
         </select>
         <select bind:value={settings.llamaVariant} onchange={() => saveSettings()} class="variant" aria-label={t('ai.llama.variant', { variant: '' })}>
           {#each ['auto', 'cuda', 'vulkan', 'cpu'] as v (v)}<option value={v}>{t(`ai.llama.variants.${v}`)}</option>{/each}
@@ -212,22 +214,22 @@
       {/if}
       <button class="btn small" onclick={useFolder}><Icon name="folder" size={14} />{t('ai.llama.useFolder')}</button>
       {#if upToDate}
-        <span class="btn small current" title={t('ai.llama.upToDateHint', { tag: latest ?? '' })}><Icon name="check" size={14} />{t('ai.llama.upToDate')}</span>
+        <span class="btn small current" title={t('ai.llama.upToDateHint', { tag: tagLabel(latest) })}><Icon name="check" size={14} />{t('ai.llama.upToDate')}</span>
       {:else}
         <button class="btn primary small" disabled={app.jobs['llama']?.state === 'running'} onclick={() => run(() => api('ai.llama.install'))}>
-          <Icon name="download" size={14} />{updateAvailable ? t('ai.llama.update', { tag: latest ?? '' }) : t('ai.llama.install')}
+          <Icon name="download" size={14} />{updateAvailable ? t('ai.llama.update', { tag: tagLabel(latest) }) : t('ai.llama.install')}
         </button>
       {/if}
     </div>
     {#if status?.llama.recommendedVariant === 'cuda'}<p class="small muted hint">{t('ai.llama.cudaHint')}</p>{/if}
-    {#if settings?.llamaSource === 'pr'}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: prNumber })}</p>{/if}
+    {#if settings?.llamaSource === 'pr'}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: String(prNumber) })}</p>{/if}
     {#if status?.llama.installed.length}
       <div class="table-scroll"><table class="table">
         <tbody>
           {#each status.llama.installed as l (l.path)}
             <tr>
               <td><strong>{l.tag === 'custom' ? t('ai.llama.custom') : isPr(l.tag) ? l.tag.slice(0, l.tag.indexOf('+')) : l.tag}</strong>
-                {#if isPr(l.tag)}<span class="badge info">{t('ai.llama.prBadge', { pr: prNumber })}</span>{/if}
+                {#if isPr(l.tag)}<span class="badge info">{t('ai.llama.prBadge', { pr: String(prNumber) })}</span>{/if}
                 <span class="muted">{l.variant === '?' ? '' : t(`ai.llama.variants.${l.variant}`)}</span>
                 {#if !l.complete}<span class="badge warn" title={t('ai.llama.incompleteHint')}>{t('ai.llama.incomplete')}</span>{/if}</td>
               <td><code class="small">{l.path}</code></td>

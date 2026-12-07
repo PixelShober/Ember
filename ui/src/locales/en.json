@@ -855,7 +855,6 @@
         "max": "max"
       },
       "profileOption": "{name} – {context} context, KV {kv}, MTP {mtp}",
-      "profileFit": ", experts in RAM if needed",
       "mtpOn": "on",
       "mtpOff": "off",
       "profileHint": "The sizes depend on the model. Qwen3.8 stays fully in VRAM in every profile (-ngl 99). For Qwen4 (MoE) llama.cpp places the weights itself (--fit): it keeps 1 GB of VRAM free and moves some experts to RAM at large contexts. Start with “standard”.",

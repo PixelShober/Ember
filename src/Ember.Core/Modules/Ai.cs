@@ -346,9 +346,9 @@ public static class LlamaCpp
                 variant = await RecommendVariantAsync(settings, ct);
                 cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
                 // The PR builds exist for CUDA only (the patch is in the CUDA backend).
-                if (Source(settings) == "pr" && variant != "cuda") throw new EmberException("llamaPrCudaOnly", ("pr", PrNumber));
+                if (Source(settings) == "pr" && variant != "cuda") throw new EmberException("llamaPrCudaOnly", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)));
                 step.Report(L.T("ai.llama.variant", ("variant", variant)) + (cuda != null ? $" (CUDA {cuda})" : "")
-                            + (Source(settings) == "pr" ? " · " + L.T("ai.llama.sources.pr", ("pr", PrNumber)) : ""));
+                            + (Source(settings) == "pr" ? " · " + L.T("ai.llama.sources.pr", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture))) : ""));
             }),
             new(L.T("ai.llama.steps.release"), async (step, ct) =>
             {
@@ -357,7 +357,7 @@ public static class LlamaCpp
                 http = client;
                 // The "latest" release of llama.cpp can be one without binaries; the builds (b12110 …) are pre-releases.
                 release = await FindAsync(http, Source(settings), variant, cuda, ct)
-                          ?? throw (Source(settings) == "pr" ? new EmberException("llamaNoPrBuild", ("pr", PrNumber))
+                          ?? throw (Source(settings) == "pr" ? new EmberException("llamaNoPrBuild", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)))
                                                               : new EmberException("llamaNoAsset", ("variant", variant)));
                 assets = TryPickAssets(release.AssetUrls, variant, cuda)!.Value;
                 targetDir = Path.Combine(Paths.LlamaDir, $"{InstallTag(release)}-{variant}");
