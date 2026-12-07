@@ -25,7 +25,7 @@ Für jeden kabelgebundenen Adapter prüft Ember:
 
 Dazu kommt der Windows-Schnellstart. Er muss aus sein, sonst fährt Windows nicht richtig herunter, und die Netzwerkkarte bekommt das Magic Packet nicht mit. Energiesparfunktionen wie EEE oder Green Ethernet lässt Ember in Ruhe, WOL braucht sie nicht.
 
-„Zielzustand herstellen“ setzt alles mit einer einzigen Abfrage nach Adminrechten. Die Netzwerkverbindung ist dabei ein paar Sekunden weg. „Auf Standard zurücksetzen“ stellt die Treiber-Standardwerte wieder her, schaltet den Schnellstart ein und nimmt die Weck-Erlaubnis nur dort zurück, wo Ember sie selbst erteilt hat.
+„Zielzustand herstellen“ setzt alles mit einer einzigen Abfrage nach Adminrechten. Manche Treiber, etwa Realteks USB-Netzwerkkarten, führen `S5WakeOnLan` nur als Registry-Wert ohne Eintrag unter „Erweitert“. Den schreibt Ember dann direkt in den Registry-Schlüssel des Adapters, beim Zurücksetzen kommt dort der Wert von vorher hin. Die Netzwerkverbindung ist dabei ein paar Sekunden weg. „Auf Standard zurücksetzen“ stellt die Treiber-Standardwerte wieder her, schaltet den Schnellstart ein und nimmt die Weck-Erlaubnis nur dort zurück, wo Ember sie selbst erteilt hat.
 
 Die MAC-Adresse jedes Adapters lässt sich kopieren, für das Werkzeug, mit dem du den Rechner später weckst. Bei einem Dock mit MAC-Pass-Through ist das die Adresse, die Windows beim Dock-Adapter anzeigt.
 

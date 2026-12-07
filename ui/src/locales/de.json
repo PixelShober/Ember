@@ -103,7 +103,7 @@
     "jobUnknown": "Diese Aktion gibt es nicht mehr.",
     "llamaNoAsset": "In den letzten llama.cpp-Releases gibt es keine Windows-Variante „{variant}“.",
     "llamaPrCudaOnly": "Die Builds mit PR #{pr} gibt es nur für CUDA (NVIDIA). Variante auf „automatisch“ oder „CUDA“ stellen oder die offizielle Quelle wählen.",
-    "llamaNoPrBuild": "Es gibt noch keinen Build mit PR #{pr} für diesen Rechner. Ist der PR inzwischen gemergt, steckt die Änderung im offiziellen Build: Quelle „offiziell“ wählen.",
+    "llamaNoPrBuild": "Es gibt noch keinen Build mit PR #{pr} für diesen Rechner. GitHub baut ihn täglich neu, ein Build dauert etwa eine Stunde. Ist der PR inzwischen gemergt, steckt die Änderung im offiziellen Build: Quelle „offiziell“ wählen.",
     "llamaNoServer": "llama-server.exe fehlt im heruntergeladenen Archiv.",
     "llamaNotInstalled": "llama.cpp ist noch nicht installiert.",
     "mailNoRecipient": "In der Team-Konfiguration fehlt die Adresse des Service-Centers (serviceCenter.email).",

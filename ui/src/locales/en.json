@@ -103,7 +103,7 @@
     "jobUnknown": "This action no longer exists.",
     "llamaNoAsset": "The latest llama.cpp releases have no Windows variant “{variant}”.",
     "llamaPrCudaOnly": "Builds with PR #{pr} exist for CUDA (NVIDIA) only. Set the build to “automatic” or “CUDA”, or choose the official source.",
-    "llamaNoPrBuild": "There is no build with PR #{pr} for this machine yet. If the PR has been merged meanwhile, the change is in the official build: choose the “official” source.",
+    "llamaNoPrBuild": "There is no build with PR #{pr} for this machine yet. GitHub rebuilds it daily, a build takes about an hour. If the PR has been merged meanwhile, the change is in the official build: choose the “official” source.",
     "llamaNoServer": "llama-server.exe is missing from the downloaded archive.",
     "llamaNotInstalled": "llama.cpp is not installed yet.",
     "mailNoRecipient": "The team configuration has no service center address (serviceCenter.email).",
