@@ -26,6 +26,8 @@ public sealed class ModelEntry
     public List<LlamaProfile>? Profiles { get; set; }
     /// <summary>The profile the model starts with until one is picked.</summary>
     public string? DefaultProfile { get; set; }
+    /// <summary>How Pi sets the reasoning effort per request (/thinking, Shift+Tab); null: Pi sends none.</summary>
+    public PiThinking? Thinking { get; set; }
 }
 
 public sealed class ModelPart
@@ -33,6 +35,14 @@ public sealed class ModelPart
     public string Url { get; set; } = "";
     public string? Sha256 { get; set; }
 }
+
+/// <summary>
+/// Reasoning in Pi: Pi sends its thinking level as chat_template_kwargs.reasoning_effort, the value from
+/// Levels (Pi's thinkingLevelMap: a level missing is sent as it is, null hides it).
+/// </summary>
+/// <param name="EnableThinking">Also send enable_thinking (false when Pi's level is "off").</param>
+/// <param name="Budget">Cap the thinking tokens per level (llama.cpp's thinking_budget_tokens), against reasoning loops.</param>
+public sealed record PiThinking(Dictionary<string, string?> Levels, bool EnableThinking = false, bool Budget = false);
 
 /// <summary>
 /// What the user changed locally, stored in C:\Ember\Config\settings.json.

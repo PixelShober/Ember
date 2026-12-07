@@ -857,7 +857,7 @@
       "profileOption": "{name} – {context} context, KV {kv}, MTP {mtp}",
       "mtpOn": "on",
       "mtpOff": "off",
-      "profileHint": "The sizes depend on the model. Qwen3.8 stays fully in VRAM in every profile (-ngl 99). For Qwen4 (MoE) llama.cpp places the weights itself (--fit): it keeps 1 GB of VRAM free and moves some experts to RAM at large contexts. Start with “standard”.",
+      "profileHint": "The sizes depend on the model. Qwen3.8 and Inkling stay fully in VRAM in every profile (-ngl 99), Inkling with less context and smaller batches. For Qwen4 (MoE) llama.cpp places the weights itself (--fit): it keeps 1 GB of VRAM free and moves some experts to RAM at large contexts. Start with “standard”.",
       "check": "Check",
       "offloaded": "{layers} layers on the GPU",
       "offloadedPartial": "Only {layers} layers on the GPU. The rest runs on the CPU, which costs a lot of speed. Pick a smaller profile or move other programs off the NVIDIA card.",
