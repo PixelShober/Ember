@@ -20,6 +20,14 @@ public sealed class ModelEntry
     public List<string>? Args { get; set; }
     /// <summary>The vision projector (mmproj-….gguf), as download URL or path; then the model also reads images.</summary>
     public string? Mmproj { get; set; }
+    /// <summary>
+    /// A separate draft model for speculative decoding (a DFlash GGUF), as download URL or path. It takes the
+    /// place of an MTP head and runs in the profiles with Mtp on; DrafterArgs says how.
+    /// </summary>
+    public string? Drafter { get; set; }
+    public string? DrafterSha256 { get; set; }
+    /// <summary>The llama-server arguments that go with the drafter (--spec-type …), only passed when it is loaded.</summary>
+    public List<string>? DrafterArgs { get; set; }
     /// <summary>More files of a split model (…-00002-of-00002.gguf); they land next to the first one.</summary>
     public List<ModelPart>? Parts { get; set; }
     /// <summary>Own context profiles (ids standard, lang, max), e.g. for a MoE model; null: Ember's.</summary>
