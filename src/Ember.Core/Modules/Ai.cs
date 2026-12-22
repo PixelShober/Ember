@@ -83,19 +83,11 @@ public sealed record LlamaInstall(string Tag, string Variant, string Path, bool 
 /// <param name="GpuWeightsMb">Model weights in graphics memory, from "CUDA0 model buffer size = … MiB".</param>
 /// <param name="HostWeightsMb">Model weights in system memory (CPU, CPU_Mapped, CUDA_Host): with a MoE model the experts
 /// llama.cpp moved out of VRAM, plus tables that always stay there (Qwen4's n-gram table, read from disk on demand).</param>
-/// <param name="Source">"official" or "pr": where Ember gets llama.cpp builds from (UserSettings.LlamaSource).</param>
 public sealed record LlamaStatus(IReadOnlyList<LlamaInstall> Installed, string? Current, string RecommendedVariant,
                                  bool ServerRunning, int Port, string? ServerModel, string? ServerAlias, string? ServerProfile,
                                  int? ServerContext, string? Offloaded, string? LastError,
                                  bool Loaded = false, string? Device = null, double? PromptTps = null, double? GenerationTps = null,
-                                 bool External = false, double? GpuWeightsMb = null, double? HostWeightsMb = null,
-                                 string Source = "official", int PrNumber = LlamaCpp.PrNumber);
-
-/// <summary>
-/// Where llama.cpp PR #33682 stands. State: "open", "merged" or "closed" (closed without merge).
-/// OfficialTag: the newest official build for this machine once it contains the merge, else null.
-/// </summary>
-public sealed record LlamaPrState(int Number, string State, DateTime? MergedAt, string? OfficialTag);
+                                 bool External = false, double? GpuWeightsMb = null, double? HostWeightsMb = null);
 
 /// <summary>Context size and KV cache for llama-server.</summary>
 /// <param name="Fit">
@@ -110,18 +102,6 @@ public sealed record LlamaProfile(string Id, int Context, string KvCache, bool M
 public static class LlamaCpp
 {
     const string Repo = "ggml-org/llama.cpp";
-    /// <summary>
-    /// The open llama.cpp pull request whose builds Ember offers as a second source: sparse decode for a
-    /// q8_0 K/V cache on CUDA (Qwen4 at long context). Built by .github/workflows/llama-pr.yml in Ember's
-    /// own repository: the official Windows release with ggml-cuda.dll swapped for one with the patch.
-    /// </summary>
-    public const int PrNumber = 33682;
-    /// <summary>Releases "llama-b13041-pr33682" in Ember's repository.</summary>
-    static readonly Regex PrRelease = new($@"^llama-(b\d+)-pr{PrNumber}$", RegexOptions.IgnoreCase);
-    /// <summary>The folder name part of a PR build: "b13041+pr33682" (no dash, Installed splits tag and variant at the first one).</summary>
-    public static string PrTag(string build) => $"{build}+pr{PrNumber}";
-    public static bool IsPrBuild(string tag) => tag.EndsWith($"+pr{PrNumber}", StringComparison.OrdinalIgnoreCase);
-    public static string Source(UserSettings s) => s.LlamaSource == "pr" ? "pr" : "official";
     static Process? _server;
     static string? _serverModel, _serverAlias, _serverProfile, _offloaded, _lastError, _device;
     static bool _loaded;
@@ -201,82 +181,17 @@ public static class LlamaCpp
     {
         var variant = await RecommendVariantAsync(s, ct);
         var cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
-        var source = Source(s);
-        var key = variant + "/" + cuda + "/" + source;
+        var key = variant + "/" + cuda;
         if (_latest is { } cached && cached.Key == key && DateTime.Now - cached.At < TimeSpan.FromHours(1)) return cached.Tag;
         var (http, _) = await Net.SmartClientAsync(eff, TimeSpan.FromSeconds(30));
         using (http)
         {
-            var release = await FindAsync(http, source, variant, cuda, ct);
+            var release = await Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct);
             if (release == null) return null;
-            var tag = InstallTag(release);
-            _latest = (key, DateTime.Now, tag);
-            return tag;
+            _latest = (key, DateTime.Now, release.Tag);
+            return release.Tag;
         }
     }
-
-    /// <summary>The newest release with a Windows build for this machine, from llama.cpp or (source "pr") from Ember's own repository.</summary>
-    static Task<ReleaseInfo?> FindAsync(HttpClient http, string source, string variant, string? cuda, CancellationToken ct) =>
-        source == "pr"
-            ? Net.FindReleaseAsync(http, AppInfo.GitHubRepo, r => PrRelease.IsMatch(r.Tag) && TryPickAssets(r.AssetUrls, variant, cuda) != null, 40, ct)
-            : Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct);
-
-    static (string Key, DateTime At, LlamaPrState State)? _prState;
-
-    /// <summary>
-    /// Asks GitHub whether PR #33682 has been merged, and if so whether the newest official build for
-    /// this machine already contains it: then the source "official" is enough. Asked at most every
-    /// six hours while the PR is open, every hour while the merge has not reached an official build yet.
-    /// Null when GitHub's rate limit is hit.
-    /// </summary>
-    public static async Task<LlamaPrState?> PrStateAsync(UserSettings s, EffectiveSettings eff, CancellationToken ct)
-    {
-        var variant = await RecommendVariantAsync(s, ct);
-        var cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
-        var key = variant + "/" + cuda;
-        if (_prState is { } cached && cached.Key == key && DateTime.Now - cached.At < PrStateMaxAge(cached.State)) return cached.State;
-
-        var (http, _) = await Net.SmartClientAsync(eff, TimeSpan.FromSeconds(30));
-        using (http)
-        {
-            if (await Net.GitHubApiAsync(http, $"repos/{Repo}/pulls/{PrNumber}", ct) is not { } pull) return null;
-            string? official = null, compare = null;
-            if (pull.Bool("merged") == true && pull.Str("merge_commit_sha") is { Length: > 0 } sha &&
-                await FindAsync(http, "official", variant, cuda, ct) is { } release)
-            {
-                official = release.Tag;
-                compare = (await Net.GitHubApiAsync(http, $"repos/{Repo}/compare/{sha}...{release.Tag}", ct))?.Str("status");
-            }
-            var state = PrStateFrom(pull, official, compare);
-            _prState = (key, DateTime.Now, state);
-            return state;
-        }
-    }
-
-    /// <summary>
-    /// The PR's state from the pull request (GitHub API) and, after a merge, the comparison of the merge
-    /// commit with the newest official build: "ahead" or "identical" means the build contains it.
-    /// </summary>
-    internal static LlamaPrState PrStateFrom(JsonElement pull, string? officialTag, string? compareStatus)
-    {
-        bool merged = pull.Bool("merged") == true;
-        var state = merged ? "merged" : pull.Str("state") == "closed" ? "closed" : "open";
-        DateTime? mergedAt = merged && DateTime.TryParse(pull.Str("merged_at"), CultureInfo.InvariantCulture,
-            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : null;
-        var contains = merged && compareStatus is "ahead" or "identical";
-        return new LlamaPrState(PrNumber, state, mergedAt, contains ? officialTag : null);
-    }
-
-    static TimeSpan PrStateMaxAge(LlamaPrState state) => state switch
-    {
-        { State: "open" } => TimeSpan.FromHours(6),
-        { State: "merged", OfficialTag: null } => TimeSpan.FromHours(1),
-        _ => TimeSpan.FromDays(1),
-    };
-
-    /// <summary>The tag as Ember names the build folder: "b13041", or "b13041+pr33682" for a PR build.</summary>
-    internal static string InstallTag(ReleaseInfo release) =>
-        PrRelease.Match(release.Tag) is { Success: true } m ? PrTag(m.Groups[1].Value) : release.Tag;
 
     public static async Task<string> RecommendVariantAsync(UserSettings s, CancellationToken ct)
     {
@@ -297,12 +212,12 @@ public static class LlamaCpp
             var device = _device ?? (_loaded ? await GpuOfAsync(own.Id, ct) : null);
             return new(installed, current, variant, true, s.LlamaPort, _serverModel, _serverAlias, _serverProfile, _serverContext,
                        _offloaded, _lastError, _loaded, device, _promptTps, _genTps,
-                       GpuWeightsMb: _weights.Gpu, HostWeightsMb: _weights.Host, Source: Source(s));
+                       GpuWeightsMb: _weights.Gpu, HostWeightsMb: _weights.Host);
         }
 
         // Started by Pi or the start script: what it runs comes from llama.json, the rest from its log and port.
         using var external = LlamaLaunch.ExternalServer(_server);
-        if (external == null) return new(installed, current, variant, false, s.LlamaPort, null, null, null, null, null, _lastError, Source: Source(s));
+        if (external == null) return new(installed, current, variant, false, s.LlamaPort, null, null, null, null, null, _lastError);
         var (model, alias, profile, context) = LlamaLaunch.Started();
         string? offloaded = null, logDevice = null, error = null;
         double? promptTps = null, genTps = null;
@@ -320,7 +235,7 @@ public static class LlamaCpp
         var loaded = await AnswersAsync(s.LlamaPort, ct);
         var gpu = logDevice ?? (loaded ? await GpuOfAsync(external.Id, ct) : null);
         return new(installed, current, variant, true, s.LlamaPort, model, alias, profile, context, offloaded, error,
-                   loaded, gpu, promptTps, genTps, External: true, GpuWeightsMb: weights.Gpu, HostWeightsMb: weights.Host, Source: Source(s));
+                   loaded, gpu, promptTps, genTps, External: true, GpuWeightsMb: weights.Gpu, HostWeightsMb: weights.Host);
     }
 
     static DateTime SafeStart(Process p)
@@ -405,10 +320,7 @@ public static class LlamaCpp
             {
                 variant = await RecommendVariantAsync(settings, ct);
                 cuda = (await Gpu.NvidiaAsync(ct)).FirstOrDefault()?.Cuda;
-                // The PR builds exist for CUDA only (the patch is in the CUDA backend).
-                if (Source(settings) == "pr" && variant != "cuda") throw new EmberException("llamaPrCudaOnly", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)));
-                step.Report(L.T("ai.llama.variant", ("variant", variant)) + (cuda != null ? $" (CUDA {cuda})" : "")
-                            + (Source(settings) == "pr" ? " · " + L.T("ai.llama.sources.pr", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture))) : ""));
+                step.Report(L.T("ai.llama.variant", ("variant", variant)) + (cuda != null ? $" (CUDA {cuda})" : ""));
             }),
             new(L.T("ai.llama.steps.release"), async (step, ct) =>
             {
@@ -416,11 +328,10 @@ public static class LlamaCpp
                 var (client, route) = await Net.SmartClientAsync(eff, TimeSpan.FromMinutes(30));
                 http = client;
                 // The "latest" release of llama.cpp can be one without binaries; the builds (b12110 …) are pre-releases.
-                release = await FindAsync(http, Source(settings), variant, cuda, ct)
-                          ?? throw (Source(settings) == "pr" ? new EmberException("llamaNoPrBuild", ("pr", PrNumber.ToString(CultureInfo.InvariantCulture)))
-                                                              : new EmberException("llamaNoAsset", ("variant", variant)));
+                release = await Net.FindReleaseAsync(http, Repo, r => TryPickAssets(r.AssetUrls, variant, cuda) != null, 15, ct)
+                          ?? throw new EmberException("llamaNoAsset", ("variant", variant));
                 assets = TryPickAssets(release.AssetUrls, variant, cuda)!.Value;
-                targetDir = Path.Combine(Paths.LlamaDir, $"{InstallTag(release)}-{variant}");
+                targetDir = Path.Combine(Paths.LlamaDir, $"{release.Tag}-{variant}");
                 step.Report($"{release.Tag}: {Net.FileName(assets.Zip)}{(assets.Cudart != null ? " + " + Net.FileName(assets.Cudart) : "")} ({route})");
             }),
             new(L.T("ai.llama.steps.download"), async (step, ct) =>
@@ -479,12 +390,8 @@ public static class LlamaCpp
             }),
             new(L.T("ai.llama.steps.cleanup"), (step, ct) =>
             {
-                // keep the two newest builds of each source (rollback), delete older ones
-                var old = Installed(settings).Where(i => i.Tag != "custom")
-                    .GroupBy(i => IsPrBuild(i.Tag))
-                    .SelectMany(g => g.OrderByDescending(i => i.Tag, StringComparer.OrdinalIgnoreCase).Skip(2))
-                    .Where(i => !i.Current)
-                    .ToList();
+                // keep the two newest builds (rollback), delete older ones
+                var old = Installed(settings).Where(i => i.Tag != "custom").Skip(2).Where(i => !i.Current).ToList();
                 foreach (var i in old)
                 {
                     try { Directory.Delete(i.Path, recursive: true); } catch (Exception ex) { Log.Warn(ex.Message); }

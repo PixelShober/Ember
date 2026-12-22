@@ -244,7 +244,6 @@ export interface UserSettings {
   modelsDir: string;
   llamaVariant: string;
   /** Where llama.cpp builds come from: the official releases or Ember's builds with the llama.cpp PR. */
-  llamaSource: 'official' | 'pr';
   llamaCurrent: string;
   llamaPort: number;
   llamaProfile: LlamaProfile['id'];
@@ -523,14 +522,6 @@ export interface LlamaInstall {
   complete: boolean;
 }
 
-/** Where llama.cpp PR #33682 stands; officialTag once an official build for this machine contains the merge. */
-export interface LlamaPrState {
-  number: number;
-  state: 'open' | 'merged' | 'closed';
-  mergedAt: string | null;
-  officialTag: string | null;
-}
-
 export interface LlamaStatus {
   installed: LlamaInstall[];
   current: string | null;
@@ -555,9 +546,6 @@ export interface LlamaStatus {
   /** MiB of weights in VRAM and in system memory, from the server log ("… model buffer size"). */
   gpuWeightsMb?: number | null;
   hostWeightsMb?: number | null;
-  /** Where builds come from (settings.llamaSource) and the llama.cpp PR the "pr" builds carry. */
-  source?: 'official' | 'pr';
-  prNumber?: number;
 }
 
 /** llama-server without Ember: llama.json, start script and the Pi extension (LlamaLaunch). */

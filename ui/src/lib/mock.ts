@@ -23,7 +23,7 @@ export function createMockBridge(): Bridge {
     installDir: 'C:\\Ember\\px', autostart: true,
     configureEnvVars: true, configurePowerShell: true, configureGit: true, configureNpm: true, configurePip: true, configureVsCode: true, configureNuGet: true,
     language: lang === 'auto' ? 'auto' : lang, hideAdvanced: false, teamConfigPath: '\\\\fs01\\entwicklung\\ember\\team.json', autoUpdate: true,
-    modelsDir: '', llamaVariant: 'auto', llamaSource: 'official', llamaCurrent: 'b6890-cuda', llamaPort: 8080, llamaProfile: 'lang', llamaArgs: '',
+    modelsDir: '', llamaVariant: 'auto', llamaCurrent: 'b6890-cuda', llamaPort: 8080, llamaProfile: 'lang', llamaArgs: '',
     models: [],
   };
 
@@ -238,8 +238,8 @@ export function createMockBridge(): Bridge {
   ];
   const ai: AiStatus = {
     gpus: [{ name: 'NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU', driver: '581.42', cuda: '13.2', memoryTotalMb: 24463, memoryUsedMb: 1830, powerDraw: 18.4, powerLimit: 175, temperature: 46, utilization: 3 }],
-    llama: { installed: [{ tag: 'b12110+pr33682', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110+pr33682-cuda', current: false, complete: true }, { tag: 'b12110', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110-cuda', current: true, complete: true }, { tag: 'b12096', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12096-cuda', current: false, complete: false }],
-      current: 'b12110-cuda', recommendedVariant: 'cuda', serverRunning: false, port: 8080, serverModel: null, serverAlias: null, serverProfile: null, serverContext: null, offloaded: null, lastError: null, loaded: false, device: null, promptTps: null, generationTps: null, source: 'official', prNumber: 33682 },
+    llama: { installed: [{ tag: 'b12110', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12110-cuda', current: true, complete: true }, { tag: 'b12096', variant: 'cuda', path: 'C:\\Ember\\llama.cpp\\b12096-cuda', current: false, complete: false }],
+      current: 'b12110-cuda', recommendedVariant: 'cuda', serverRunning: false, port: 8080, serverModel: null, serverAlias: null, serverProfile: null, serverContext: null, offloaded: null, lastError: null, loaded: false, device: null, promptTps: null, generationTps: null},
     models: [
       { id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B (UD-IQ4_XS, MoE)', url: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', note: '≈ 32 GB · 24 GB VRAM + 32 GB RAM', downloaded: true, size: 32_036_540_704, path: 'C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', local: false, mine: false, alias: 'qwen4-35b-a3b', mtp: true, mmprojPath: 'C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.mmproj-F16.gguf', mmprojPresent: false, mmprojUrl: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf',
         partPaths: ['C:\\Ember\\Models\\Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'], profiles: moeProfiles, defaultProfile: 'standard' },
@@ -452,8 +452,7 @@ export function createMockBridge(): Bridge {
       const words = String(p.query).toLowerCase().split(/[\s,;]+/).filter(Boolean);
       return all.filter((h) => words.every((w) => (h.name + ' ' + (h.display ?? '') + ' ' + (h.detail ?? '')).toLowerCase().includes(w)));
     },
-    'ai.llama.latest': () => ({ tag: user.llamaSource === 'pr' ? 'b12110+pr33682' : 'b12110' }),
-    'ai.llama.prState': () => ({ number: 33682, state: 'open', mergedAt: null, officialTag: null }),
+    'ai.llama.latest': () => ({ tag: 'b12110' }),
     'ai.llama.install': () => { void simulate('llama', 'llama', t('ai.llama.jobs.install'), ['detect', 'release', 'download', 'extract', 'devices', 'cleanup'].map((k) => t(`ai.llama.steps.${k}`))); return null; },
     'ai.llama.select': () => null,
     'ai.server.start': (p) => {

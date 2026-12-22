@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { api, forget, app, confirm, copyText, run, toast } from '../lib/app.svelte';
   import { t } from '../lib/i18n.svelte';
-  import { formatBytes, formatDate } from '../lib/format';
-  import type { AiStatus, LlamaPrState, LlamaProfile, ModelState, PiPackageState, SettingsView, UserSettings } from '../lib/types';
+  import { formatBytes } from '../lib/format';
+  import type { AiStatus, LlamaProfile, ModelState, PiPackageState, SettingsView, UserSettings } from '../lib/types';
   import Icon from '../lib/components/Icon.svelte';
   import Calcifer from '../lib/components/Calcifer.svelte';
   import JobView from '../lib/components/JobView.svelte';
@@ -41,28 +41,6 @@
   let latest = $state<string | null>(null);
   function loadLatest() { void api<{ tag: string | null }>('ai.llama.latest').then((r) => (latest = r.tag)).catch(() => {}); }
   onMount(loadLatest);
-
-  // Has the llama.cpp PR been merged? Once an official build contains it, "official" is enough.
-  let prState = $state<LlamaPrState | null>(null);
-  onMount(() => { void api<LlamaPrState | null>('ai.llama.prState').then((r) => (prState = r)).catch(() => {}); });
-  const prMerged = $derived(prState?.state === 'merged');
-  async function switchToOfficial() {
-    if (!settings) return;
-    settings.llamaSource = 'official';
-    await changeSource();
-  }
-  const prNumber = $derived(status?.llama.prNumber ?? 33682);
-  const isPr = (tag: string) => tag.endsWith(`+pr${prNumber}`);
-  /** "b13041+pr33682" → "b13041 + PR #33682" for the buttons. */
-  const tagLabel = (tag: string | null) => (tag && isPr(tag) ? `${tag.slice(0, tag.indexOf('+'))} + PR #${prNumber}` : (tag ?? ''));
-
-  /** Official builds or the ones with the llama.cpp PR: both stay installed, "Verwenden" switches. */
-  async function changeSource() {
-    await saveSettings();
-    latest = null;
-    forget('ai.');
-    loadLatest();
-  }
   const active = $derived(status?.llama.installed.find((l) => l.current && l.complete && l.tag !== 'custom') ?? null);
   const upToDate = $derived(!!latest && active?.tag === latest);
   const updateAvailable = $derived(!!latest && !!active && active.tag !== latest);
@@ -214,46 +192,26 @@
       {#if status}<span class="badge info">{t('ai.llama.recommended', { variant: t(`ai.llama.variants.${status.llama.recommendedVariant}`) })}</span>{/if}
       <span class="spacer"></span>
       {#if settings}
-        <select bind:value={settings.llamaSource} onchange={changeSource} class="variant" aria-label={t('ai.llama.source')} title={t('ai.llama.source')}>
-          {#each ['official', 'pr'] as v (v)}<option value={v}>{t(`ai.llama.sources.${v}`, { pr: String(prNumber) })}</option>{/each}
-        </select>
         <select bind:value={settings.llamaVariant} onchange={() => saveSettings()} class="variant" aria-label={t('ai.llama.variant', { variant: '' })}>
           {#each ['auto', 'cuda', 'vulkan', 'cpu'] as v (v)}<option value={v}>{t(`ai.llama.variants.${v}`)}</option>{/each}
         </select>
       {/if}
       <button class="btn small" onclick={useFolder}><Icon name="folder" size={14} />{t('ai.llama.useFolder')}</button>
       {#if upToDate}
-        <span class="btn small current" title={t('ai.llama.upToDateHint', { tag: tagLabel(latest) })}><Icon name="check" size={14} />{t('ai.llama.upToDate')}</span>
+        <span class="btn small current" title={t('ai.llama.upToDateHint', { tag: latest ?? '' })}><Icon name="check" size={14} />{t('ai.llama.upToDate')}</span>
       {:else}
         <button class="btn primary small" disabled={app.jobs['llama']?.state === 'running'} onclick={() => run(() => api('ai.llama.install'))}>
-          <Icon name="download" size={14} />{updateAvailable ? t('ai.llama.update', { tag: tagLabel(latest) }) : t('ai.llama.install')}
+          <Icon name="download" size={14} />{updateAvailable ? t('ai.llama.update', { tag: latest ?? '' }) : t('ai.llama.install')}
         </button>
       {/if}
     </div>
     {#if status?.llama.recommendedVariant === 'cuda'}<p class="small muted hint">{t('ai.llama.cudaHint')}</p>{/if}
-    {#if settings?.llamaSource === 'pr' && (!prState || prState.state === 'open')}<p class="small muted hint">{t('ai.llama.sourceHint', { pr: String(prNumber) })}</p>{/if}
-    {#if prState && (settings?.llamaSource === 'pr' || prState.state !== 'open')}
-      <p class="small hint pr-state">
-        <span class="badge {prMerged ? 'ok' : prState.state === 'closed' ? 'warn' : 'info'}">{t(`ai.llama.prState.badge.${prState.state}`, { pr: String(prNumber) })}</span>
-        {#if prMerged && prState.officialTag}
-          {t('ai.llama.prState.released', { pr: String(prNumber), date: formatDate(prState.mergedAt, false), tag: prState.officialTag })}
-        {:else if prMerged}
-          {t('ai.llama.prState.merged', { pr: String(prNumber), date: formatDate(prState.mergedAt, false) })}
-        {:else}
-          {t(`ai.llama.prState.${prState.state}`, { pr: String(prNumber) })}
-        {/if}
-        {#if prMerged && prState.officialTag && settings?.llamaSource === 'pr'}
-          <button class="btn small" onclick={switchToOfficial}>{t('ai.llama.prState.switch')}</button>
-        {/if}
-      </p>
-    {/if}
     {#if status?.llama.installed.length}
       <div class="table-scroll"><table class="table">
         <tbody>
           {#each status.llama.installed as l (l.path)}
             <tr>
-              <td><strong>{l.tag === 'custom' ? t('ai.llama.custom') : isPr(l.tag) ? l.tag.slice(0, l.tag.indexOf('+')) : l.tag}</strong>
-                {#if isPr(l.tag)}<span class="badge info">{t('ai.llama.prBadge', { pr: String(prNumber) })}</span>{/if}
+              <td><strong>{l.tag === 'custom' ? t('ai.llama.custom') : l.tag}</strong>
                 <span class="muted">{l.variant === '?' ? '' : t(`ai.llama.variants.${l.variant}`)}</span>
                 {#if !l.complete}<span class="badge warn" title={t('ai.llama.incompleteHint')}>{t('ai.llama.incomplete')}</span>{/if}</td>
               <td><code class="small">{l.path}</code></td>
@@ -468,8 +426,6 @@
   .check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   .error { color: var(--error); }
   .hint { margin: -4px 0 10px; }
-  .pr-state .badge { margin-right: 6px; }
-  .pr-state .btn { margin-left: 8px; vertical-align: middle; }
   .ext-title { margin-top: 10px; }
   .launch { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
   .launch-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
