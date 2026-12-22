@@ -69,13 +69,15 @@
 
   /** Models the server can start: downloaded, or a local file that exists. */
   const ready = $derived(status?.models.filter((m) => m.downloaded) ?? []);
-  /** The chosen model's own profiles (Qwen4: 128K/192K/256K with q8_0, Inkling: 32K/64K/128K), else the built-in ones. */
-  const modelProfiles = $derived(status?.models.find((m) => m.id === serverModel)?.profiles ?? status?.profiles ?? []);
+  /** The chosen model's own profiles (Qwen4: 128K/192K/256K with q8_0, Inkling: 32K/64K/128K, Glimmer: 128K/256K/512K), else the built-in ones. */
+  const chosenModel = $derived(status?.models.find((m) => m.id === serverModel));
+  const modelProfiles = $derived(chosenModel?.profiles ?? status?.profiles ?? []);
   function profileLabel(p: LlamaProfile) {
     return t('ai.server.profileOption', {
       name: t(`ai.server.profileNames.${p.id}`),
       context: `${Math.round(p.context / 1024)}K`,
       kv: p.kvCache,
+      spec: chosenModel?.drafterPath ? 'DFlash' : 'MTP',
       mtp: t(p.mtp ? 'ai.server.mtpOn' : 'ai.server.mtpOff'),
     });
   }
@@ -288,6 +290,8 @@
             <strong>{m.name}</strong>
             {#if m.note}<span class="small muted"> · {m.note}</span>{/if}
             {#if m.mtp}<span class="badge">MTP</span>{/if}
+            {#if m.drafterPresent}<span class="badge" title={m.drafterPath ?? ''}>DFlash</span>
+            {:else if m.drafterUrl && m.downloaded}<span class="badge warn">{t('ai.models.drafterMissing')}</span>{/if}
             {#if m.mmprojPresent}<span class="badge ok" title={m.mmprojPath ?? ''}><Icon name="check" size={11} />{t('ai.models.vision')}</span>
             {:else if m.mmprojUrl && m.downloaded}<span class="badge warn">{t('ai.models.visionMissing')}</span>{/if}
             <p class="small muted break">
@@ -298,8 +302,8 @@
           {#if m.local}
             {#if m.mine}<button class="btn ghost small" title={t('ai.models.removeLocal')} aria-label={t('ai.models.removeLocal')} onclick={() => deleteModel(m)}><Icon name="x" size={14} /></button>{/if}
           {:else if m.downloaded}
-            {#if m.mmprojUrl && !m.mmprojPresent}
-              <button class="btn small" disabled={app.jobs['model:' + m.id]?.state === 'running'} onclick={() => run(() => api('ai.models.download', { id: m.id }))}><Icon name="download" size={14} />{t('ai.models.downloadMmproj')}</button>
+            {#if (m.mmprojUrl && !m.mmprojPresent) || (m.drafterUrl && !m.drafterPresent)}
+              <button class="btn small" disabled={app.jobs['model:' + m.id]?.state === 'running'} onclick={() => run(() => api('ai.models.download', { id: m.id }))}><Icon name="download" size={14} />{t(m.drafterUrl && !m.drafterPresent ? 'ai.models.downloadMissing' : 'ai.models.downloadMmproj')}</button>
             {/if}
             <button class="btn ghost small" title={t('common.delete')} aria-label={t('common.delete')} onclick={() => deleteModel(m)}><Icon name="trash" size={14} /></button>
           {:else}

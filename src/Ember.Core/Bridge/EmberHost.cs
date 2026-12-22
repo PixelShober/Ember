@@ -829,8 +829,10 @@ public sealed class EmberHost : IDisposable
             }
             else
             {
-                // A split model: all its files go.
-                foreach (var file in (model.PartPaths ?? Array.Empty<string>()).Prepend(model.Path))
+                // A split model: all its files go, and the drafter Ember downloaded with it.
+                var files = (model.PartPaths ?? Array.Empty<string>()).Prepend(model.Path);
+                if (model.DrafterUrl != null && model.DrafterPath != null) files = files.Append(model.DrafterPath);
+                foreach (var file in files)
                     if (File.Exists(file)) File.Delete(file);
             }
             return Task.FromResult<object?>(null);

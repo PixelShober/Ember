@@ -82,10 +82,11 @@ Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“),
 
 ## Modelle
 
-Eingebaut sind drei Modelle für 24 GB VRAM. Sie liegen nebeneinander in `C:\Ember\Models`, gewechselt wird unter llama-server (siehe unten).
+Eingebaut sind vier Modelle für 24 GB VRAM. Sie liegen nebeneinander in `C:\Ember\Models`, gewechselt wird unter llama-server (siehe unten).
 
 - **Qwen3.8-27B** aus der Anleitung, als `Qwen3.8-27B-UD-Q4_K_XL.gguf` von Unsloth (etwa 17,6 GB). Es bringt Tool-Call-Parser für MCP mit und einen MTP-Kopf, der das Generieren beschleunigt.
 - **Inkling 2 Mini** von Thinking Machines, als `Inkling-2-Mini-IQ4_NL.gguf` von [ggml-org](https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF) (etwa 17,6 GB). Ein Mixture-of-Experts-Modell mit 26,4 Mrd. Parametern, davon 3,4 Mrd. aktiv pro Token, das seine Schichten mehrfach durchläuft. Es braucht llama.cpp ab `b12600`, also vor dem ersten Start „Neueste Version installieren“. Die GGUFs im Hauptordner von Unsloth laufen nur mit deren llama.cpp-Fork, deshalb nimmt Ember die von ggml-org.
+- **Muse Glimmer 1.5** von Meta, als `Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf` von [Unsloth](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF) (15,7 GB). Ein dichtes 30B-Modell für Coding und Agenten, das auch Bilder liest. Die Datei enthält Metas eigene, für 4 Bit nachtrainierte Gewichte. Dazu lädt Ember den DFlash-2-Drafter (1,9 GB, siehe [llama-server](#llama-server)) und das Bild-Modell (1,7 GB). Es braucht einen offiziellen llama.cpp-Build ab `b13580`: Ältere kennen das Bild-Modell nicht oder brechen bei Tool-Aufrufen öfter ab. Die Builds „mit PR #33682“ sind dafür zu alt.
 
 Zu Qwen gehört das Bild-Modell `mmproj-F16.gguf` (Vision-Projektor). Ember lädt es mit und legt es als `Qwen3.8-27B-UD-Q4_K_XL.mmproj-F16.gguf` daneben. llama-server startet dann mit `--mmproj`, und das Modell liest auch Screenshots und Bilder. Fehlt es bei einem schon geladenen Modell, holt „Bild-Modell laden“ es nach. Bei einer Datei vom PC nimmt Ember eine `mmproj*.gguf` aus demselben Ordner, die mit dem Namen des Modells oder mit `mmproj` anfängt. Den Projektor eines anderen Modells nimmt es nie. Für Inkling lädt Ember noch keinen Projektor. Legst du einen als `Inkling-2-Mini-IQ4_NL.mmproj-….gguf` daneben, liest Inkling auch Bilder.
 
@@ -147,6 +148,25 @@ Inkling liegt wie Qwen3.8 ganz im VRAM (`-ngl 99`) und hat kein MTP. Ember häng
 - **max ist ein Versuch**: Ältere llama.cpp-Builds brachen bei Prompts über etwa 80K Token ab. Bei Problemen erst llama.cpp aktualisieren, sonst „lang“ nehmen.
 - Der KV-Cache bleibt bei q8_0: Inklings Speicher geht vor allem in die Tabelle, ein kleinerer Cache bringt wenig.
 
+**Muse Glimmer 1.5** (voreingestellt: standard):
+
+| Profil | Kontext | KV-Cache | DFlash-2-Drafter | VRAM etwa |
+|---|---|---|---|---|
+| standard | 128K (131.072 Token) | q8_0 | an | 21 GB |
+| lang | 256K (262.144 Token) | q8_0 | an | 22 GB |
+| max | 512K (524.288 Token) | q8_0 | aus | 22 GB |
+
+Glimmer liegt ganz im VRAM (`-ngl 99`). Der Wert für „standard“ ist auf einer RTX 4090 gemessen, die anderen beiden sind daraus gerechnet. Ember hängt an: `--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0` und `reasoning_effort` high. Warum:
+
+- **Sampling**: `temperature`, `top_p` und `top_k` gibt Meta so vor.
+- **reasoning_effort high**: Meta empfiehlt high oder xhigh für Coding und Agenten. Ohne Vorgabe nimmt das Modell xhigh und denkt deutlich länger. In Pi stellst du die Stufe selbst ein.
+- **Drafter statt MTP**: Glimmer hat keinen MTP-Kopf. Meta liefert dafür ein kleines Zusatzmodell, das ganze Blöcke von Token vorschlägt (`--spec-draft-model … --spec-type draft-dflash2 --spec-draft-n-max 7`). Auf einer RTX 4090 stieg das Tempo damit von etwa 53 auf rund 100 Token/s.
+- **q8_0**: Nur 13 der 52 Schichten sehen den ganzen Kontext, der Cache kostet deshalb nur rund 7 KiB pro Token. Kleinere Formate sparen hier kaum etwas.
+
+:::caution[Drafter ist noch jung]
+Mit dem Drafter gibt es offene Fehlerberichte: Abstürze unter Windows mit CUDA ([#35476](https://github.com/ggml-org/llama.cpp/issues/35476)) und vereinzelt kaputte Tool-Aufrufe auf dem Mac ([#35393](https://github.com/ggml-org/llama.cpp/issues/35393)). Andere Windows-Tests liefen sauber durch. Passiert dir so etwas, nimm „max“. Das läuft ohne Drafter, stabiler und etwa halb so schnell.
+:::
+
 **Zwischen Modellen wechseln**: Server stoppen, oben das andere Modell wählen, „Server starten“. Ein Modell von 17 bis 20 GB ist von der SSD in wenigen Sekunden geladen. Zwei zugleich passen nicht in 24 GB. Die Wahl gilt auch für Pi und das Startskript (llama.json).
 
 Der Server lauscht nur auf `127.0.0.1`. Sobald das Modell geladen ist, zeigt Ember die Prüfung aus der Anleitung:
@@ -187,13 +207,13 @@ Ember zeigt einen so gestarteten Server mit „außerhalb von Ember gestartet“
 
 **Reasoning in Pi.** Ember trägt das Modell mit `reasoning` ein. Die Denkstufe wählst du dann in Pi mit `/thinking` oder Shift+Tab, Strg+S in `/thinking` speichert sie als Startwert. Pi schickt sie bei jeder Anfrage als `chat_template_kwargs.reasoning_effort` mit, llama-server legt sie über seinen eigenen Wert. Der Server muss dafür nicht neu starten.
 
-| Pi-Stufe | Qwen3.8-27B | Inkling 2 Mini |
-|---|---|---|
-| off | denkt nicht (`enable_thinking` false) | `none`, denkt trotzdem kurz |
-| low | low | low, höchstens 2.048 Token |
-| medium | medium | medium, höchstens 8.192 Token |
-| high | xhigh | high, höchstens 15.360 Token |
-| xhigh | – | xhigh, höchstens 15.360 Token |
+| Pi-Stufe | Qwen3.8-27B | Inkling 2 Mini | Muse Glimmer 1.5 |
+|---|---|---|---|
+| off | denkt nicht (`enable_thinking` false) | `none`, denkt trotzdem kurz | – (denkt immer) |
+| low | low | low, höchstens 2.048 Token | low |
+| medium | medium | medium, höchstens 8.192 Token | medium |
+| high | xhigh | high, höchstens 15.360 Token | high |
+| xhigh | – | xhigh, höchstens 15.360 Token | xhigh |
 
 Qwens Vorlage kennt kein `high`, Pi schickt dafür `xhigh`. Bei Inkling setzt Pi zusätzlich ein Token-Budget fürs Denken (`thinking_budget_tokens`). Ist es aufgebraucht, beendet llama-server das Denken, und Inkling muss antworten. Das ist die Bremse gegen seine Gedankenschleifen. Pi startet mit medium. Für Inkling ist low ein guter Startwert, für knifflige Fehler medium.
 
@@ -213,4 +233,4 @@ Unter **Erweiterungen** stehen Pakete für Pi, jeweils mit installierter und neu
 
 Zur Websuche: `pi-web-access` ist ein Werkzeug, das das Modell aufruft. Deshalb sucht es auch mit dem lokalen Modell, anders als Pakete, die die Suche des Cloud-Anbieters nutzen. Ohne Schlüssel sucht es über Exa und DuckDuckGo, mit Schlüssel auch über Brave, Tavily und andere. Node schickt seine Anfragen nicht über `HTTPS_PROXY`, deshalb trägt Ember beim Installieren und bei „Mit llama-server verbinden“ px als `proxy` in `%USERPROFILE%\.pi\agent\web-search.json` ein. Ein eigener Proxy, der nicht auf `localhost` zeigt, bleibt stehen.
 
-Gestartet wird im Projektordner mit `pi --provider llama-cpp --model qwen3.8-27b` (oder `inkling-2-mini`). Die MCP-Server liest Pi aus der `.mcp.json` des Repos und aus `%USERPROFILE%\.pi\agent\mcp.json`. Schalte nur die ein, die du gerade brauchst, jede Tool-Beschreibung kostet Kontext.
+Gestartet wird im Projektordner mit `pi --provider llama-cpp --model qwen3.8-27b` (oder `inkling-2-mini`, `muse-glimmer-1.5`). Die MCP-Server liest Pi aus der `.mcp.json` des Repos und aus `%USERPROFILE%\.pi\agent\mcp.json`. Schalte nur die ein, die du gerade brauchst, jede Tool-Beschreibung kostet Kontext.

@@ -103,6 +103,7 @@ public sealed record LlamaPrState(int Number, string State, DateTime? MergedAt, 
 /// default): with a large context it moves MoE experts to system memory and keeps 1 GiB of VRAM free,
 /// instead of spilling into Windows' shared GPU memory unnoticed.
 /// </param>
+/// <param name="Mtp">Speculative decoding: the model's MTP head, or its separate drafter.</param>
 /// <param name="Ubatch">Physical batch size (-ub); null: llama.cpp's default of 512.</param>
 public sealed record LlamaProfile(string Id, int Context, string KvCache, bool Mtp, bool Fit = false, int? Ubatch = null);
 
@@ -525,6 +526,12 @@ public static class LlamaCpp
         if (model.MmprojPresent && model.MmprojPath != null) args.AddRange(new[] { "--mmproj", model.MmprojPath });
         args.AddRange(model.Args);
         if (profile.Mtp && model.Mtp) args.AddRange(new[] { "--spec-type", "draft-mtp", "--spec-draft-n-max", "2" });
+        // A separate drafter instead of an MTP head; without its file the model runs alone, only slower.
+        if (profile.Mtp && model.DrafterPresent && model.DrafterPath != null)
+        {
+            args.AddRange(new[] { "--spec-draft-model", model.DrafterPath, "--spec-draft-ngl", "99" });
+            args.AddRange(model.DrafterArgs ?? Array.Empty<string>());
+        }
         // The old default before the profiles; it would cut the context back to 8K.
         if (extra.Trim() != "-ngl 99 -c 8192") args.AddRange(SplitArgs(extra));
         return args;
@@ -727,11 +734,15 @@ public static class LlamaCpp
 /// <param name="Profiles">The model's own context profiles (same ids as the built-in ones); null: the built-in ones.</param>
 /// <param name="DefaultProfile">The profile it starts with until one is picked.</param>
 /// <param name="Thinking">How Pi sets the reasoning effort; null: it sends none.</param>
+/// <param name="DrafterPath">Where the separate draft model is (or would be); null: the model has none.</param>
+/// <param name="DrafterPresent">The drafter file is there, so profiles with Mtp start with it.</param>
 public sealed record ModelState(string Id, string Name, string Url, string? Note, bool Downloaded, long? Size, string Path,
                                 bool Local, bool Mine, string Alias, bool Mtp, IReadOnlyList<string> Args,
                                 string? MmprojPath = null, bool MmprojPresent = false, string? MmprojUrl = null,
                                 IReadOnlyList<string>? PartPaths = null, IReadOnlyList<LlamaProfile>? Profiles = null,
-                                string? DefaultProfile = null, PiThinking? Thinking = null);
+                                string? DefaultProfile = null, PiThinking? Thinking = null,
+                                string? DrafterPath = null, bool DrafterPresent = false, string? DrafterUrl = null,
+                                IReadOnlyList<string>? DrafterArgs = null);
 
 public static class Models
 {
@@ -819,6 +830,44 @@ public static class Models
         DefaultProfile = "standard",
     };
 
+    const string GlimmerRepo = "https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/main/";
+
+    /// <summary>
+    /// Meta's Muse Glimmer 1.5 (30B dense, images, 1M context) as Unsloth's UD-Q4_K_XL (~15.7 GB): Meta's own
+    /// quantization-aware INT4 weights, converted almost without loss. Sampling as Meta gives it; reasoning
+    /// effort high, which Meta recommends for coding and agents (its template default is xhigh, "none" is
+    /// refused). No MTP head: Meta ships a DFlash-2 drafter (~1.9 GB) that roughly doubles generation.
+    /// n-max 7 is llama.cpp's documented value for DFlash2 (the drafter's block allows 15).
+    /// Only 13 of 52 layers see the whole context, so q8_0 costs ~7 KiB per token: 128K and 256K with the
+    /// drafter, 512K without. "max" is also the way out while llama.cpp's DFlash-2 is young (crashes on
+    /// Windows/CUDA in issue #35476, broken tool calls on Metal in #35393). Needs b13580: vision came with
+    /// PR #35153 (b13489), the token-aware tool-call parser with PR #35283 (b13580).
+    /// </summary>
+    public static readonly ModelEntry Glimmer = new()
+    {
+        Id = "muse-glimmer-1.5",
+        Name = "Muse Glimmer 1.5 (UD-Q4_K_XL)",
+        Url = GlimmerRepo + "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
+        Sha256 = "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa",
+        Note = "≈ 19,2 GB · 24 GB VRAM · llama.cpp ab b13580",
+        Alias = "muse-glimmer-1.5",
+        Mtp = false,
+        Drafter = GlimmerRepo + "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+        DrafterSha256 = "06617fd223cfaaa9ced6eb06d926a63e28b91f3ddfe9601de39933203f0e4be9",
+        DrafterArgs = new() { "--spec-type", "draft-dflash2", "--spec-draft-n-max", "7" },
+        Args = new() { "--temp", "1.0", "--top-p", "0.95", "--top-k", "64", "--min-p", "0.0", "--chat-template-kwargs", "{\"reasoning_effort\":\"high\"}" },
+        Mmproj = GlimmerRepo + "mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+        Profiles = new()
+        {
+            new LlamaProfile("standard", 131072, "q8_0", true),
+            new LlamaProfile("lang", 262144, "q8_0", true),
+            new LlamaProfile("max", 524288, "q8_0", false),
+        },
+        DefaultProfile = "standard",
+        // Its template knows only low, medium, high and xhigh, anything else is an error; it cannot stop thinking.
+        Thinking = new(new() { ["off"] = null, ["minimal"] = null, ["low"] = "low", ["medium"] = "medium", ["high"] = "high", ["xhigh"] = "xhigh" }),
+    };
+
     public static string Dir(UserSettings s) => string.IsNullOrWhiteSpace(s.ModelsDir) ? Paths.DefaultModelsDir : s.ModelsDir;
 
     /// <summary>Team models first, then the ones added on this PC, then the built-in ones (the same id wins in that order).</summary>
@@ -828,6 +877,7 @@ public static class Models
             .Append((Qwen4, false))
             .Append((Qwen, false))
             .Append((Inkling, false))
+            .Append((Glimmer, false))
             .Where(x => !string.IsNullOrWhiteSpace(x.Item1.Url) || !string.IsNullOrWhiteSpace(x.Item1.Path))
             .Select(x =>
             {
@@ -856,18 +906,20 @@ public static class Models
             var name = !string.IsNullOrWhiteSpace(m.Name) ? m.Name : known?.Name ?? System.IO.Path.GetFileNameWithoutExtension(path);
             var alias = !string.IsNullOrWhiteSpace(m.Alias) ? m.Alias! : known?.Alias ?? System.IO.Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
             var (mmproj, mmprojUrl) = MmprojFor(m.Mmproj ?? known?.Mmproj, path);
+            var (drafter, drafterUrl) = DrafterFor(m.Drafter ?? known?.Drafter, path);
             var profiles = m.Profiles is { Count: > 0 } ? m.Profiles : known?.Profiles;
             return new ModelState(m.Id, name, m.Url, m.Note ?? known?.Note, exists, exists ? files.Sum(f => new FileInfo(f).Length) : null, path,
                                   local, x.Mine, alias, m.Mtp ?? known?.Mtp ?? false, m.Args ?? known?.Args ?? new List<string>(),
                                   mmproj, mmproj != null && File.Exists(mmproj), mmprojUrl,
-                                  parts, profiles, m.DefaultProfile ?? known?.DefaultProfile, m.Thinking ?? known?.Thinking);
+                                  parts, profiles, m.DefaultProfile ?? known?.DefaultProfile, m.Thinking ?? known?.Thinking,
+                                  drafter, drafter != null && File.Exists(drafter), drafterUrl, m.DrafterArgs ?? known?.DrafterArgs);
         })
         // One entry per file: a local pick of the downloaded Qwen file is the same model.
         .GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(m => m.Local ? 1 : 0).First())
         .ToList();
 
-    static IEnumerable<ModelEntry> Known => new[] { Qwen4, Qwen, Inkling };
+    static IEnumerable<ModelEntry> Known => new[] { Qwen4, Qwen, Inkling, Glimmer };
 
     /// <summary>The built-in model with the same first file, for its projector and parts when an entry names none.</summary>
     static ModelEntry? KnownFor(ModelEntry model) =>
@@ -907,6 +959,18 @@ public static class Models
         }
     }
 
+    /// <summary>
+    /// The separate draft model: a path stays as it is; a URL lands next to the model under its own name
+    /// (it names the model already, and a copy downloaded by hand is found too).
+    /// </summary>
+    internal static (string? Path, string? Url) DrafterFor(string? drafter, string modelPath)
+    {
+        if (string.IsNullOrWhiteSpace(drafter)) return (null, null);
+        if (Uri.TryCreate(drafter, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            return (System.IO.Path.Combine(System.IO.Path.GetDirectoryName(modelPath) ?? "", Net.FileName(drafter)), drafter);
+        return (Environment.ExpandEnvironmentVariables(drafter.Trim().Trim('"')), null);
+    }
+
     /// <summary>A GGUF file that is already on this PC or a share joins the list as it is.</summary>
     public static ModelEntry AddLocal(UserSettings s, string file)
     {
@@ -922,11 +986,13 @@ public static class Models
     {
         var known = KnownFor(model);
         var target = System.IO.Path.Combine(dir, Net.FileName(model.Url));
-        // The model file first, then the other files of a split model, each with its own checksum.
+        // The model file first, then the other files of a split model and the drafter, each with its own checksum.
         var files = new List<(string Url, string Path, string? Sha256)> { (model.Url, target, model.Sha256) };
         files.AddRange((model.Parts ?? known?.Parts ?? new List<ModelPart>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Url))
             .Select(p => (p.Url, System.IO.Path.Combine(dir, Net.FileName(p.Url)), p.Sha256)));
+        if (DrafterFor(model.Drafter ?? known?.Drafter, target) is { Path: { } drafterPath, Url: { } drafterUrl })
+            files.Add((drafterUrl, drafterPath, model.DrafterSha256 ?? known?.DrafterSha256));
         bool haveModel = files.All(f => File.Exists(f.Path)) && state is { Downloaded: true };
         return new List<SetupStep>
         {

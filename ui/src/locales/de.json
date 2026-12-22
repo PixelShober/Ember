@@ -847,6 +847,8 @@
       "vision": "liest Bilder",
       "visionMissing": "Bild-Modell fehlt",
       "downloadMmproj": "Bild-Modell laden",
+      "drafterMissing": "Drafter fehlt",
+      "downloadMissing": "Fehlende Dateien laden",
       "part": "Teil {n}/{count}"
     },
     "server": {
@@ -866,10 +868,10 @@
         "lang": "lang",
         "max": "max"
       },
-      "profileOption": "{name} – {context} Kontext, KV {kv}, MTP {mtp}",
+      "profileOption": "{name} – {context} Kontext, KV {kv}, {spec} {mtp}",
       "mtpOn": "an",
       "mtpOff": "aus",
-      "profileHint": "Die Größen hängen vom Modell ab. Qwen3.8 und Inkling liegen in allen Profilen ganz im VRAM (-ngl 99), Inkling mit weniger Kontext und kleineren Batches. Bei Qwen4 (MoE) verteilt llama.cpp die Gewichte selbst (--fit): Es hält 1 GB VRAM frei und legt bei großem Kontext einen Teil der Experten in den RAM. Fang mit „standard“ an.",
+      "profileHint": "Die Größen hängen vom Modell ab. Qwen3.8 und Inkling liegen in allen Profilen ganz im VRAM (-ngl 99), Inkling mit weniger Kontext und kleineren Batches. Auch Glimmer liegt ganz im VRAM. DFlash ist sein Drafter, der das Schreiben etwa verdoppelt; stürzt der Server damit ab oder gehen Tool-Aufrufe schief, nimm „max“ (ohne Drafter). Bei Qwen4 (MoE) verteilt llama.cpp die Gewichte selbst (--fit): Es hält 1 GB VRAM frei und legt bei großem Kontext einen Teil der Experten in den RAM. Fang mit „standard“ an.",
       "check": "Prüfung",
       "offloaded": "{layers} Schichten auf der GPU",
       "offloadedPartial": "Nur {layers} Schichten auf der GPU. Der Rest rechnet auf der CPU, das kostet viel Tempo. Kleineres Profil wählen oder andere Programme von der NVIDIA nehmen.",

@@ -591,6 +591,10 @@ export interface ModelState {
   mmprojPath: string | null;
   mmprojPresent: boolean;
   mmprojUrl: string | null;
+  /** Separate draft model (DFlash) for faster generation, instead of an MTP head. */
+  drafterPath?: string | null;
+  drafterPresent?: boolean;
+  drafterUrl?: string | null;
   /** The other files of a split model. */
   partPaths?: string[] | null;
   /** The model's own context profiles (same ids); null: the built-in ones. */
