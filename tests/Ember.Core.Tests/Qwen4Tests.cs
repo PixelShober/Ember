@@ -1,6 +1,6 @@
 namespace Ember.Core.Tests;
 
-/// <summary>Qwen4-35B-A3B (MoE, two files, own profiles) and the llama.cpp builds with PR #33682.</summary>
+/// <summary>Qwen4-35B-A3B (MoE, two files, own profiles).</summary>
 public class Qwen4Tests
 {
     static ModelState Qwen4(UserSettings s) => Models.List(s, new TeamConfig()).Single(m => m.Id == "qwen4-35b-a3b");
@@ -105,32 +105,6 @@ public class Qwen4Tests
     }
 
     [Fact]
-    public void Pr_builds_get_their_own_tag()
-    {
-        const string base_ = "https://github.com/PixelShober/Ember/releases/download/llama-b13041-pr33682/";
-        var release = new ReleaseInfo("llama-b13041-pr33682", new[]
-        {
-            base_ + "llama-b13041-pr33682-bin-win-cuda-13.5-x64.zip",
-            base_ + "cudart-llama-bin-win-cuda-13.5-x64.zip",
-            base_ + "pr33682.diff",
-            base_ + "SHA256SUMS.txt",
-        });
-        Assert.Equal("b13041+pr33682", LlamaCpp.InstallTag(release));
-        Assert.Equal("b13041", LlamaCpp.InstallTag(new ReleaseInfo("b13041", Array.Empty<string>())));
-        Assert.True(LlamaCpp.IsPrBuild("b13041+pr33682"));
-        Assert.False(LlamaCpp.IsPrBuild("b13041"));
-
-        var (zip, cudart) = LlamaCpp.TryPickAssets(release.AssetUrls, "cuda", "13.2")!.Value;
-        Assert.EndsWith("llama-b13041-pr33682-bin-win-cuda-13.5-x64.zip", zip);
-        Assert.EndsWith("cudart-llama-bin-win-cuda-13.5-x64.zip", cudart);
-        Assert.Null(LlamaCpp.TryPickAssets(release.AssetUrls, "vulkan", null));
-
-        Assert.Equal("official", LlamaCpp.Source(new UserSettings()));
-        Assert.Equal("pr", LlamaCpp.Source(new UserSettings { LlamaSource = "pr" }));
-        Assert.Equal("official", LlamaCpp.Source(new UserSettings { LlamaSource = "unsinn" }));
-    }
-
-    [Fact]
     public void Server_log_tells_where_the_weights_are()
     {
         Assert.Equal(("CUDA0", 17890.12), LlamaCpp.WeightBuffer("load_tensors:        CUDA0 model buffer size = 17890.12 MiB"));
@@ -148,29 +122,5 @@ public class Qwen4Tests
         }) w.Add(line);
         Assert.Equal(16000.0, w.Gpu);
         Assert.Equal(11590.5, w.Host);
-    }
-
-    [Fact]
-    public void Pr_state_says_when_the_official_build_is_enough()
-    {
-        static System.Text.Json.JsonElement Pull(string json) => System.Text.Json.JsonDocument.Parse(json).RootElement;
-
-        var open = LlamaCpp.PrStateFrom(Pull("""{"state":"open","merged":false,"merged_at":null}"""), null, null);
-        Assert.Equal(new LlamaPrState(33682, "open", null, null), open);
-
-        var closed = LlamaCpp.PrStateFrom(Pull("""{"state":"closed","merged":false,"merged_at":null}"""), null, null);
-        Assert.Equal("closed", closed.State);
-
-        var merged = Pull("""{"state":"closed","merged":true,"merged_at":"2026-12-20T14:05:00Z","merge_commit_sha":"abc"}""");
-        // Merged, but the newest official build is older than the merge.
-        var waiting = LlamaCpp.PrStateFrom(merged, "b13100", "behind");
-        Assert.Equal("merged", waiting.State);
-        Assert.Equal(new DateTime(2026, 12, 20, 14, 5, 0, DateTimeKind.Utc), waiting.MergedAt);
-        Assert.Null(waiting.OfficialTag);
-        Assert.Null(LlamaCpp.PrStateFrom(merged, null, null).OfficialTag);
-
-        // The official build contains the merge commit: "official" is enough.
-        Assert.Equal("b13120", LlamaCpp.PrStateFrom(merged, "b13120", "ahead").OfficialTag);
-        Assert.Equal("b13120", LlamaCpp.PrStateFrom(merged, "b13120", "identical").OfficialTag);
     }
 }

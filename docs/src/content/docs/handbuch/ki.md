@@ -58,26 +58,6 @@ Vor jedem Start fragt Ember `llama-server --list-devices` ab. Hat der Rechner ei
 
 Du kannst die Variante auch fest einstellen. Jede Version landet in einem eigenen Ordner unter `C:\Ember\llama.cpp`. Die zwei neuesten bleiben liegen, zwischen ihnen schaltest du mit „Verwenden“ um.
 
-### Quelle: offiziell oder mit PR #33682
-
-Neben der Variante wählst du die Quelle:
-
-- **offiziell (ggml-org)**: die Releases von llama.cpp, wie oben beschrieben.
-- **mit PR #33682**: das offizielle Windows-Release desselben Builds, nur mit einem anderen CUDA-Backend (`ggml-cuda.dll`). Das stammt aus dem noch offenen Pull Request [ggml-org/llama.cpp#33682](https://github.com/ggml-org/llama.cpp/pull/33682). Er macht das Schreiben mit einem **q8_0-KV-Cache** bei langem Kontext deutlich schneller, laut PR bei rund 131K Kontext etwa 64 → 98 Token/s auf Ada/Ampere. Davon profitiert Qwen4, das Ember immer mit q8_0 startet. Bei kurzem Kontext merkst du kaum etwas, das Einlesen des Prompts beschleunigt der PR nicht.
-
-Die PR-Builds baut der Workflow `llama.cpp mit PR #33682` in Embers GitHub Actions jeden Tag: Er nimmt das neueste offizielle Windows-Release mit CUDA 13.5, baut `ggml-cuda.dll` aus demselben Stand plus PR-Patch, mit denselben Einstellungen wie llama.cpp selbst, und veröffentlicht beides als Vorab-Release `llama-b…-pr33682` in Embers Repository. Ember installiert es in einen eigenen Ordner, etwa `C:\Ember\llama.cpp\b13041+pr33682-cuda`, und zeigt es mit dem Zeichen „PR #33682“. Es gibt sie nur für CUDA.
-
-Builds beider Quellen bleiben nebeneinander liegen, je die zwei neuesten. Mit „Verwenden“ schaltest du zwischen offiziell und PR um, gleichzeitig laufen lassen geht nicht: Zwei Server mit je rund 20 GB Modell passen nicht in 24 GB VRAM. Wird der PR gemergt, baut der Workflow nichts mehr. Dann steckt die Änderung im offiziellen Build, und du stellst die Quelle zurück auf „offiziell“.
-
-Ob es so weit ist, zeigt Ember unter der Quellenwahl. Dazu fragt es beim Öffnen der Seite bei GitHub nach, höchstens alle sechs Stunden:
-
-- **PR #33682 offen**: weiter mit den PR-Builds.
-- **PR #33682 gemergt**, noch ohne offiziellen Build: Die Änderung ist in llama.cpp, aber noch in keinem Windows-Release für deinen Rechner. Ember fragt dann stündlich nach.
-- **PR #33682 gemergt** mit Build-Nummer: Der neueste offizielle Build enthält den Merge, das prüft Ember über den Merge-Commit. Mit „Auf ‚offiziell‘ wechseln“ stellst du die Quelle um und installierst dann den offiziellen Build.
-- **PR #33682 geschlossen**: ohne Merge zu. Neue PR-Builds gibt es dann nicht mehr, die installierten laufen weiter.
-
-Steht die Quelle auf „offiziell“, zeigt Ember die Zeile nur, wenn sich am PR etwas getan hat.
-
 Der Knopf rechts zeigt den Stand: **grün** („Neueste Version installiert“), wenn die aktive Version die neueste für diesen Rechner ist, **orange** („Update auf b…“), wenn es eine neuere gibt. Welche die neueste ist, fragt Ember höchstens einmal pro Stunde bei GitHub nach, passend zu Variante und CUDA-Version. Ohne Netz bleibt der Knopf beim normalen „Neueste Version installieren“.
 
 ## Modelle
@@ -125,7 +105,7 @@ Du wählst Modell, Kontext-Profil und Port, der Rest folgt der Anleitung. Die Pr
 | lang | 192K (196.608 Token) | q8_0 | an | Cache etwa 2,5 bis 3,1 GB, einige Experten wandern in den RAM |
 | max | 256K (262.144 Token) | q8_0 | aus | Cache etwa 3,3 bis 4,2 GB, mehr Experten im RAM |
 
-Qwen4 braucht pro Token wenig Cache: Nur 10 der 40 Schichten haben volle Attention, mit je zwei KV-Köpfen. Bei q8_0 sind das etwa 10,6 KiB pro Token, dazu ein kleiner Indexer- und MTP-Anteil. Die Werte in der Tabelle sind gerechnet, nicht gemessen: Was wirklich passt, zeigt die Prüfung nach dem Start. Ember nimmt bei Qwen4 immer q8_0. Die Qualität bleibt praktisch wie bei f16, und genau diesen Cache beschleunigt PR #33682. Mit 128K bleiben nach 100K Eingabe noch rund 28K für Denken und Antwort.
+Qwen4 braucht pro Token wenig Cache: Nur 10 der 40 Schichten haben volle Attention, mit je zwei KV-Köpfen. Bei q8_0 sind das etwa 10,6 KiB pro Token, dazu ein kleiner Indexer- und MTP-Anteil. Die Werte in der Tabelle sind gerechnet, nicht gemessen: Was wirklich passt, zeigt die Prüfung nach dem Start. Ember nimmt bei Qwen4 immer q8_0. Die Qualität bleibt praktisch wie bei f16. Mit 128K bleiben nach 100K Eingabe noch rund 28K für Denken und Antwort.
 
 Qwen3.8 startet in jedem Profil mit `-ngl 99` (alle Schichten auf die GPU). Bei Qwen4 lässt Ember `-ngl` weg. Dann verteilt llama.cpp die Gewichte selbst (`--fit`, in llama.cpp voreingestellt): Es hält 1 GB VRAM frei und legt, wenn der Kontext nicht mehr daneben passt, die Experten einzelner Schichten in den RAM. Das kostet etwas Tempo, ist aber kontrolliert. Ohne `--fit` würde der Treiber stattdessen unbemerkt in den gemeinsamen GPU-Speicher von Windows auslagern, und das wäre viel langsamer. Bei 32 GB RAM ist dafür Platz, weil die N-Gramm-Tabelle dank `--load-mode mmap --lazy-mode on` von der SSD gelesen wird und nicht dauerhaft im RAM liegt. Wie viel wo liegt, zeigt die Prüfung unter „Gewichte“.
 

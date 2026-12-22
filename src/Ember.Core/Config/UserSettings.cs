@@ -104,11 +104,6 @@ public sealed class UserSettings
     public string ModelsDir { get; set; } = "";
     /// <summary>"auto", "cuda", "vulkan" or "cpu".</summary>
     public string LlamaVariant { get; set; } = "auto";
-    /// <summary>
-    /// Where llama.cpp builds come from: "official" (ggml-org/llama.cpp) or "pr" (Ember's own releases of
-    /// the official build with ggml-org/llama.cpp#33682 in the CUDA backend; CUDA only).
-    /// </summary>
-    public string LlamaSource { get; set; } = "official";
     public string LlamaCurrent { get; set; } = "";
     public int LlamaPort { get; set; } = 8080;
     /// <summary>Context profile for llama-server: "standard", "lang" (the default) or "max"; the sizes depend on the model.</summary>

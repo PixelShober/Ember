@@ -102,8 +102,6 @@
     "jobRunning": "\"{title}\" is already running.",
     "jobUnknown": "This action no longer exists.",
     "llamaNoAsset": "The latest llama.cpp releases have no Windows variant “{variant}”.",
-    "llamaPrCudaOnly": "Builds with PR #{pr} exist for CUDA (NVIDIA) only. Set the build to “automatic” or “CUDA”, or choose the official source.",
-    "llamaNoPrBuild": "There is no build with PR #{pr} for this machine yet. GitHub rebuilds it daily, a build takes about an hour. If the PR has been merged meanwhile, the change is in the official build: choose the “official” source.",
     "llamaNoServer": "llama-server.exe is missing from the downloaded archive.",
     "llamaNotInstalled": "llama.cpp is not installed yet.",
     "mailNoRecipient": "The team configuration has no service center address (serviceCenter.email).",
@@ -770,25 +768,6 @@
         "cuda": "CUDA (NVIDIA)",
         "vulkan": "Vulkan (other GPUs)",
         "cpu": "CPU only"
-      },
-      "source": "Source",
-      "sources": {
-        "official": "official (ggml-org)",
-        "pr": "with PR #{pr}"
-      },
-      "sourceHint": "“with PR #{pr}” is the official Windows release with a CUDA backend from the open pull request ggml-org/llama.cpp#{pr}: faster generation with a q8_0 KV cache at long context (Qwen4). Ember’s GitHub Actions build it daily, CUDA only. Builds from both sources stay side by side, “Use” switches.",
-      "prBadge": "PR #{pr}",
-      "prState": {
-        "badge": {
-          "open": "PR #{pr} open",
-          "merged": "PR #{pr} merged",
-          "closed": "PR #{pr} closed"
-        },
-        "open": "Ember asks GitHub whether it has been merged when this page opens, at most every six hours.",
-        "merged": "In llama.cpp since {date}. Once an official build contains it, the “official” source is enough.",
-        "released": "In llama.cpp since {date}, the official build {tag} contains it. The “official” source is enough now, no new PR builds will come.",
-        "closed": "Closed without merge. No new PR builds will come, the installed ones keep working.",
-        "switch": "Switch to “official”"
       },
       "jobs": {
         "install": "Install llama.cpp"
